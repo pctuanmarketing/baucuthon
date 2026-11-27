@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   createSupabaseAdminClient,
+  isUuid,
   resolveVillageByIdOrSlug,
 } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -50,6 +51,10 @@ export async function GET(
   const defaults = createDefaultElectionState();
   const ttManual = mt?.find((m) => m.position === "truong_thon");
   const btManual = mt?.find((m) => m.position === "bttnd");
+  const householdList = hh ?? [];
+  const rosterTotal = householdList.length;
+  const rosterAttending = householdList.filter((h) => h.checked_in).length;
+  const syncFromRoster = cfg ? cfg.sync_from_roster : true;
 
   const state: ElectionState = {
     ...defaults,
@@ -59,6 +64,8 @@ export async function GET(
       province: village.province,
       commune: village.commune,
       village: village.name,
+      totalHouseholds: rosterTotal,
+      attendingHouseholds: rosterAttending,
       ...(cfg
         ? {
             term: cfg.term,
@@ -72,8 +79,10 @@ export async function GET(
             allowTallyAnytime: cfg.allow_tally_anytime,
             syncFromRoster: cfg.sync_from_roster,
             syncIssuedWithVoters: cfg.sync_issued_with_voters,
-            totalHouseholds: cfg.total_households,
-            attendingHouseholds: cfg.attending_households,
+            totalHouseholds: syncFromRoster ? rosterTotal : cfg.total_households,
+            attendingHouseholds: syncFromRoster
+              ? rosterAttending
+              : cfg.attending_households,
             committeeMembers: cfg.committee_json ?? [],
             witnessMembers: cfg.witness_json ?? [],
             positions: cfg.positions_json ?? defaults.config.positions,
@@ -232,6 +241,72 @@ export async function PUT(
       },
       { onConflict: "village_id,position" }
     );
+  }
+
+  // Persist households list
+  if (Array.isArray(state.households)) {
+    await admin.from("households").delete().eq("village_id", village.id);
+    if (state.households.length > 0) {
+      const hhRows = state.households.map((h) => ({
+        ...(isUuid(h.id) ? { id: h.id } : {}),
+        village_id: village.id,
+        stt: h.stt,
+        code: h.code,
+        head_name: h.headName,
+        birth_date: h.birthDate || null,
+        gender: h.gender === "Nữ" ? "Nữ" : "Nam",
+        cccd: h.cccd || null,
+        ethnicity: h.ethnicity || "Kinh",
+        group_name: h.group || "Tổ 1",
+        residence: h.residence || null,
+        eligible_truong_thon: h.eligibleTruongThon !== false,
+        eligible_bttnd: h.eligibleBttnd !== false,
+        checked_in: Boolean(h.checkedIn),
+        checked_in_at: h.checkedInAt
+          ? new Date(h.checkedInAt).toISOString()
+          : null,
+      }));
+      await admin.from("households").insert(hhRows);
+    }
+  }
+
+  // Persist ballots list
+  if (state.ballots) {
+    await admin.from("ballots").delete().eq("village_id", village.id);
+    const ballotRows = (["truong_thon", "bttnd"] as const).flatMap((pos) =>
+      (state.ballots[pos] ?? []).map((b, idx) => ({
+        ...(isUuid(b.id) ? { id: b.id } : {}),
+        village_id: village.id,
+        position: pos,
+        ballot_index: b.index || idx + 1,
+        is_valid: Boolean(b.isValid),
+        vote_choice: b.voteChoice ?? null,
+        struck_numbers: b.struckNumbers ?? [],
+        invalid_reason: b.invalidReason ?? null,
+        selected_candidate_ids: b.selectedCandidateIds ?? [],
+      }))
+    );
+    if (ballotRows.length > 0) {
+      await admin.from("ballots").insert(ballotRows);
+    }
+  }
+
+  // Persist profile role/scope/status updates made in SystemPanel
+  if (Array.isArray(config.systemUsers)) {
+    for (const u of config.systemUsers) {
+      if (!isUuid(u.id)) continue;
+      await admin
+        .from("profiles")
+        .update({
+          full_name: u.fullName,
+          phone: u.phone || "",
+          role: u.role,
+          scope: u.scope,
+          status: u.status,
+        })
+        .eq("id", u.id)
+        .eq("village_id", village.id);
+    }
   }
 
   return NextResponse.json({ ok: true, mode: "supabase" });

@@ -86,14 +86,12 @@ export function HouseholdsPanel({
     canCheckInHouseholds(currentUser, config.systemLocked);
   const allowUnmask = canUnmaskCccd(currentUser);
   const checkedInCount = households.filter((h) => h.checkedIn).length;
-  const displayTotal =
-    config.syncFromRoster && households.length > 0
-      ? households.length
-      : config.totalHouseholds;
-  const displayAttending =
-    config.syncFromRoster && households.length > 0
-      ? checkedInCount
-      : config.attendingHouseholds;
+  const displayTotal = config.syncFromRoster
+    ? households.length
+    : config.totalHouseholds;
+  const displayAttending = config.syncFromRoster
+    ? checkedInCount
+    : config.attendingHouseholds;
   const pct =
     households.length > 0
       ? ((checkedInCount / households.length) * 100).toFixed(2)
@@ -491,8 +489,8 @@ export function HouseholdsPanel({
             households={households}
             electionDate={config.electionDate}
             updatedAt={state.updatedAt}
-            fallbackTotal={config.totalHouseholds}
-            fallbackAttending={config.attendingHouseholds}
+            fallbackTotal={displayTotal}
+            fallbackAttending={displayAttending}
           />
         </div>
 

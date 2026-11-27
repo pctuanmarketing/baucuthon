@@ -129,11 +129,11 @@ export default function CommunePortalPage() {
     const loaded = await Promise.all(
       list.map(async (v) => {
         const st = await loadElectionState(v.id);
-        const hasRoster = st.households.length > 0;
-        const total = hasRoster
+        const useRoster = st.households.length > 0 || st.config.syncFromRoster;
+        const total = useRoster
           ? st.households.length
           : st.config.totalHouseholds;
-        const attending = hasRoster
+        const attending = useRoster
           ? st.households.filter((h) => h.checkedIn).length
           : st.config.attendingHouseholds;
         const pct = total > 0 ? ((attending / total) * 100).toFixed(1) : "0.0";

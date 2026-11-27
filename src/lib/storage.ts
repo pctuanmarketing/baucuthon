@@ -379,14 +379,12 @@ function normalizeState(
     ? true
     : raw.config?.syncFromRoster ?? true;
 
-  const syncedTotal =
-    syncFromRoster && households.length > 0
-      ? households.length
-      : raw.config?.totalHouseholds ?? defaults.config.totalHouseholds;
-  const syncedAttending =
-    syncFromRoster && households.length > 0
-      ? households.filter((h) => h.checkedIn).length
-      : raw.config?.attendingHouseholds ?? defaults.config.attendingHouseholds;
+  const syncedTotal = syncFromRoster
+    ? households.length
+    : raw.config?.totalHouseholds ?? 0;
+  const syncedAttending = syncFromRoster
+    ? households.filter((h) => h.checkedIn).length
+    : raw.config?.attendingHouseholds ?? 0;
 
   return {
     ...defaults,

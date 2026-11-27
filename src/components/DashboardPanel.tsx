@@ -106,9 +106,9 @@ export function DashboardPanel({
   onNavigate,
 }: DashboardPanelProps) {
   const { config, households } = state;
-  const hasRoster = households.length > 0;
-  const total = hasRoster ? households.length : config.totalHouseholds;
-  const attending = hasRoster
+  const useRoster = households.length > 0 || config.syncFromRoster;
+  const total = useRoster ? households.length : config.totalHouseholds;
+  const attending = useRoster
     ? households.filter((h) => h.checkedIn).length
     : config.attendingHouseholds;
   const attendingPct =
