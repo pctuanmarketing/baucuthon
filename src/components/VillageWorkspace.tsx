@@ -1,0 +1,810 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Award,
+  Bell,
+  Building2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Clock,
+  Database,
+  Globe,
+  HelpCircle,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  MonitorPlay,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+  User,
+  Users,
+  Vote,
+} from "lucide-react";
+import { ElectionState, SystemUser, VillageTenant } from "@/types/election";
+import { createDefaultElectionState } from "@/lib/election-rules";
+import {
+  AppNavKey,
+  ROLE_META,
+  canAccessNav,
+  canCheckInHouseholds,
+} from "@/lib/permissions";
+import {
+  loadElectionState,
+  loadVillageBySlug,
+  loadVillagesRegistry,
+  saveElectionState,
+  setActiveVillageId,
+  subscribeElectionState,
+} from "@/lib/storage";
+import { DashboardPanel } from "@/components/DashboardPanel";
+import { SetupPanel } from "@/components/SetupPanel";
+import { HouseholdsPanel } from "@/components/HouseholdsPanel";
+import { TallyPanel } from "@/components/TallyPanel";
+import { ResultsPanel } from "@/components/ResultsPanel";
+import { SystemPanel } from "@/components/SystemPanel";
+import { ProfilePanel } from "@/components/ProfilePanel";
+import { HelpPanel } from "@/components/HelpPanel";
+import { LandingGate } from "@/components/LandingGate";
+
+const NAV_TITLES: Record<AppNavKey, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: "Tổng quan điều hành",
+    subtitle: "Giám sát tiến độ hội nghị, điểm danh hộ và điều kiện pháp lý",
+  },
+  data: {
+    title: "Dữ liệu bầu cử",
+    subtitle: "Ứng cử viên 2 vị trí, đơn vị bầu cử, Tổ bầu cử & hộ chứng kiến",
+  },
+  households: {
+    title: "Cử tri hộ",
+    subtitle: "Import danh sách Excel, điểm danh dự họp & theo dõi tỷ lệ",
+  },
+  tally: {
+    title: "Kiểm phiếu bầu cử",
+    subtitle: "Nhập từng lá phiếu / nhập theo lô & đối soát kho phiếu giấy",
+  },
+  results: {
+    title: "Kết quả & Biên bản",
+    subtitle: "Xếp hạng trúng cử, đối soát lượt bầu & xuất Word/Excel",
+  },
+  system: {
+    title: "Quản trị hệ thống",
+    subtitle: "Phân quyền Tổ bầu cử, khóa chốt dữ liệu, khung giờ & sao lưu",
+  },
+  profile: {
+    title: "Hồ sơ cá nhân",
+    subtitle: "Thông tin tài khoản cán bộ, đổi mật khẩu & phạm vi quyền hạn",
+  },
+  help: {
+    title: "Trợ giúp & Hướng dẫn",
+    subtitle: "Quy trình 5 bước, phím tắt kiểm phiếu & căn cứ pháp lý",
+  },
+};
+
+interface VillageWorkspaceProps {
+  villageSlug: string;
+}
+
+export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
+  const [village, setVillage] = useState<VillageTenant | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [state, setState] = useState<ElectionState | null>(null);
+  const [villages, setVillages] = useState<VillageTenant[]>([]);
+  const [activeNav, setActiveNav] = useState<AppNavKey>("dashboard");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [showQuickMenu, setShowQuickMenu] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [clock, setClock] = useState("");
+
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+
+    async function init() {
+      const list = await loadVillagesRegistry();
+      setVillages(list);
+      const found = await loadVillageBySlug(villageSlug);
+      if (!found) {
+        setNotFound(true);
+        return;
+      }
+      setVillage(found);
+      setActiveVillageId(found.id);
+      const initialState = await loadElectionState(found.id);
+      setState(initialState);
+      unsub = subscribeElectionState((next) => {
+        setState(next);
+      }, found.id);
+    }
+
+    void init();
+    return () => {
+      unsub?.();
+    };
+  }, [villageSlug]);
+
+  useEffect(() => {
+    const updateClock = () => {
+      setClock(
+        new Date().toLocaleTimeString("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      );
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  if (notFound) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6F9] p-6 text-center text-[#0F2C59]">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-md">
+          <h1 className="font-serif text-lg font-bold">
+            Không tìm thấy đơn vị Thôn &ldquo;{villageSlug}&rdquo;
+          </h1>
+          <p className="mt-2 text-xs text-slate-600">
+            Đường dẫn thôn có thể chưa được khởi tạo hoặc đã bị xóa bởi Quản trị
+            viên Cấp Xã.
+          </p>
+          <div className="mt-4 flex justify-center gap-2">
+            <Link
+              href="/"
+              className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
+            >
+              Về Trang chủ
+            </Link>
+            <Link
+              href="/xa"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Mở Cổng Cấp Xã
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state || !village) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f1f5f9] text-sm font-medium text-slate-500">
+        Đang kết nối dữ liệu {villageSlug}...
+      </div>
+    );
+  }
+
+  const handleUpdateState = (next: ElectionState) => {
+    setState(next);
+    void saveElectionState(next, village.id);
+  };
+
+  const handleReset = () => {
+    const fresh = createDefaultElectionState();
+    handleUpdateState({
+      ...fresh,
+      id: village.id,
+      config: {
+        ...fresh.config,
+        village: village.name,
+        commune: village.commune,
+        province: village.province,
+        location: `Nhà văn hóa ${village.name}`,
+      },
+    });
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `bau-cu-${village.slug}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJson = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as ElectionState;
+        if (parsed && parsed.config && parsed.ballots) {
+          handleUpdateState(parsed);
+        }
+      } catch {
+        alert("File JSON không hợp lệ.");
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const activeUsers = (state.config.systemUsers ?? []).filter(
+    (u) => u.status === "active"
+  );
+  const loggedInUser =
+    activeUsers.find((u) => u.id === state.config.activeUserId) ?? null;
+
+  if (!loggedInUser) {
+    return (
+      <LandingGate
+        mode="village"
+        state={state}
+        villages={villages}
+        activeVillageId={village.id}
+        onUpdateState={handleUpdateState}
+        onLoginSuccess={() => setActiveNav("dashboard")}
+      />
+    );
+  }
+
+  const currentUser: SystemUser = loggedInUser;
+  const totalVotesCount =
+    state.ballots.truong_thon.length + state.ballots.bttnd.length;
+  const pageMeta = NAV_TITLES[activeNav];
+  const presentHref = `/present?village=${encodeURIComponent(village.slug)}`;
+
+  const userInitials = (() => {
+    const parts = currentUser.fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "TB";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  })();
+
+  return (
+    <div className="flex min-h-screen bg-[#F4F6F9] text-[#0F2C59]">
+      {/* Left Navy Sidebar (#0F2C59) */}
+      <aside
+        className={`${
+          sidebarOpen ? "w-64" : "w-[74px]"
+        } sticky top-0 flex h-screen shrink-0 flex-col border-r border-[#0a1e3f] bg-[#0F2C59] text-slate-200 transition-all duration-200`}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-white/10 px-3.5">
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#B91C1C] text-[#fef08a] shadow-sm ring-1 ring-[#CA8A04]/60">
+              <Vote className="h-5 w-5" />
+            </div>
+            {sidebarOpen && (
+              <div className="min-w-0">
+                <div className="truncate font-serif text-[13px] font-bold tracking-wide text-white">
+                  {village.name}
+                </div>
+                <div className="truncate text-[11px] text-[#E0ECFA]/80">
+                  {village.commune}
+                </div>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className="rounded-lg p-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+            title={sidebarOpen ? "Thu gọn thanh bên" : "Mở rộng thanh bên"}
+          >
+            {sidebarOpen ? (
+              <ChevronLeft className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        {/* Quick Action CTA */}
+        <div className="relative px-3 pt-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setShowQuickMenu((v) => !v)}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-600"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            {sidebarOpen && <span>Thao tác nhanh</span>}
+          </button>
+
+          {showQuickMenu && (
+            <div className="absolute top-16 left-3 right-3 z-30 space-y-1 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-xl">
+              {canCheckInHouseholds(currentUser, state.config.systemLocked) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNav("households");
+                    setShowQuickMenu(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  <Users className="h-3.5 w-3.5 text-sky-400" />
+                  Điểm danh Cử tri hộ
+                </button>
+              )}
+              {canAccessNav(currentUser, "tally") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNav("tally");
+                    setShowQuickMenu(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  Mở bàn kiểm phiếu
+                </button>
+              )}
+              <a
+                href={presentHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setShowQuickMenu(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-amber-300 hover:bg-slate-800"
+              >
+                <MonitorPlay className="h-3.5 w-3.5" />
+                Mở màn hình trình chiếu
+              </a>
+            </div>
+          )}
+        </div>
+
+        {/* Navigation Groups */}
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3">
+          <div>
+            {sidebarOpen && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Tổng quan
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveNav("dashboard")}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-semibold transition ${
+                activeNav === "dashboard"
+                  ? "bg-blue-600/20 text-white ring-1 ring-blue-500/50"
+                  : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
+              }`}
+            >
+              <LayoutDashboard
+                className={`h-4 w-4 shrink-0 ${
+                  activeNav === "dashboard" ? "text-blue-400" : ""
+                }`}
+              />
+              {sidebarOpen && <span>Dashboard</span>}
+            </button>
+          </div>
+
+          <div>
+            {sidebarOpen && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Nghiệp vụ bầu cử
+              </div>
+            )}
+            <div className="space-y-1">
+              {[
+                {
+                  key: "data" as AppNavKey,
+                  label: "Dữ liệu bầu cử",
+                  icon: Database,
+                },
+                {
+                  key: "households" as AppNavKey,
+                  label: "Cử tri hộ",
+                  icon: Users,
+                },
+                {
+                  key: "tally" as AppNavKey,
+                  label: "Kiểm phiếu bầu cử",
+                  icon: ClipboardCheck,
+                },
+                {
+                  key: "results" as AppNavKey,
+                  label: "Kết quả & Biên bản",
+                  icon: Award,
+                  badge: "LIVE",
+                },
+              ]
+                .filter((item) => canAccessNav(currentUser, item.key))
+                .map((item) => {
+                  const Icon = item.icon;
+                  const active = activeNav === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setActiveNav(item.key)}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs font-semibold transition ${
+                        active
+                          ? "bg-blue-600/20 text-white ring-1 ring-blue-500/50"
+                          : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3 truncate">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            active ? "text-blue-400" : ""
+                          }`}
+                        />
+                        {sidebarOpen && (
+                          <span className="truncate">{item.label}</span>
+                        )}
+                      </span>
+                      {sidebarOpen && item.badge && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {canAccessNav(currentUser, "system") && (
+            <div>
+              {sidebarOpen && (
+                <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Quản trị
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveNav("system")}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-semibold transition ${
+                  activeNav === "system"
+                    ? "bg-blue-600/20 text-white ring-1 ring-blue-500/50"
+                    : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
+                }`}
+              >
+                <Settings
+                  className={`h-4 w-4 shrink-0 ${
+                    activeNav === "system" ? "text-blue-400" : ""
+                  }`}
+                />
+                {sidebarOpen && <span>Hệ thống</span>}
+              </button>
+            </div>
+          )}
+        </nav>
+
+        <div className="border-t border-slate-800/80 p-3">
+          <div className="rounded-lg bg-slate-900/90 px-3 py-2.5">
+            {sidebarOpen ? (
+              <>
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  TỔ BẦU CỬ • {village.code}
+                </div>
+                <div className="mt-0.5 text-[10px] text-slate-500">
+                  Link riêng: /thon/{village.slug}
+                </div>
+              </>
+            ) : (
+              <ShieldCheck className="mx-auto h-4 w-4 text-emerald-400" />
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="hidden min-w-0 sm:block">
+              <div className="truncate text-sm font-bold text-slate-900">
+                {pageMeta.title}
+              </div>
+              <div className="truncate text-[11px] text-slate-500">
+                {pageMeta.subtitle}
+              </div>
+            </div>
+            <div className="hidden h-7 w-px bg-slate-200 lg:block" />
+            <div className="flex items-center gap-2 rounded-lg border border-[#E0ECFA] bg-[#E0ECFA]/70 px-2.5 py-1 text-xs font-semibold text-[#0F2C59]">
+              <span className="truncate">
+                {state.config.village} • {state.config.commune}
+              </span>
+              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                {state.config.term}
+              </span>
+            </div>
+          </div>
+
+          <div className="relative hidden max-w-xs flex-1 md:block">
+            <Search className="absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={globalSearch}
+              onChange={(e) => {
+                setGlobalSearch(e.target.value);
+                if (e.target.value.trim() && activeNav === "dashboard") {
+                  setActiveNav("households");
+                }
+              }}
+              placeholder="Tìm hộ gia đình (Mã / Tên / CCCD)..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-800 transition focus:border-blue-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 sm:flex">
+              <Clock className="h-3.5 w-3.5 text-slate-500" />
+              <span>{clock || "--:--"}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveNav(
+                  canAccessNav(currentUser, "tally") ? "tally" : "results"
+                )
+              }
+              className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50"
+              title="Tổng số phiếu đã kiểm"
+            >
+              <Bell className="h-4 w-4" />
+              {totalVotesCount > 0 && (
+                <span className="absolute -top-1 -right-1 rounded-full bg-rose-600 px-1.5 text-[9px] font-bold text-white">
+                  {totalVotesCount}
+                </span>
+              )}
+            </button>
+
+            <a
+              href={presentHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#CA8A04] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700"
+            >
+              <MonitorPlay className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Trình chiếu</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => setActiveNav("help")}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                activeNav === "help"
+                  ? "border-[#1D4ED8] bg-[#E0ECFA] text-[#0F2C59]"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Trợ giúp</span>
+            </button>
+
+            <div className="relative border-l border-slate-200 pl-2.5">
+              <button
+                type="button"
+                onClick={() => setShowUserMenu((v) => !v)}
+                className="flex items-center gap-2 rounded-xl px-2 py-1 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1D4ED8] text-xs font-extrabold text-white shadow-xs">
+                  {userInitials}
+                </div>
+                <div className="hidden leading-tight sm:block">
+                  <div className="text-xs font-bold text-slate-900">
+                    {currentUser.fullName}
+                  </div>
+                  <div
+                    className={`text-[10px] font-extrabold uppercase ${
+                      currentUser.role === "ADMIN"
+                        ? "text-[#1D4ED8]"
+                        : "text-emerald-600"
+                    }`}
+                  >
+                    {currentUser.role} MODE
+                  </div>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+
+              {showUserMenu && (
+                <div className="absolute right-0 top-12 z-40 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                  <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <div className="truncate text-xs font-extrabold uppercase text-slate-900">
+                      {currentUser.fullName}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">
+                      {currentUser.email}
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-extrabold ${ROLE_META[currentUser.role].badgeCls}`}
+                      >
+                        {currentUser.role}
+                      </span>
+                      <span className="text-[11px] font-semibold text-emerald-600">
+                        ● Đã xác thực
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveNav("profile");
+                        setShowUserMenu(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <User className="h-4 w-4 text-slate-500" />
+                      Hồ sơ cá nhân
+                    </button>
+
+                    <Link
+                      href="/xa"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#1D4ED8] hover:bg-slate-50"
+                    >
+                      <Building2 className="h-4 w-4" />
+                      Cổng điều hành Cấp Xã (/xa)
+                    </Link>
+
+                    <Link
+                      href="/"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Globe className="h-4 w-4 text-slate-500" />
+                      Trang chủ giới thiệu
+                    </Link>
+
+                    {currentUser.role === "ADMIN" && activeUsers.length > 1 && (
+                      <div className="my-1 border-t border-slate-100 pt-1">
+                        <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
+                          Chuyển tài khoản nhanh (Admin)
+                        </div>
+                        {activeUsers.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              handleUpdateState({
+                                ...state,
+                                config: { ...state.config, activeUserId: u.id },
+                              });
+                              setShowUserMenu(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left text-xs ${
+                              u.id === currentUser.id
+                                ? "bg-[#E0ECFA] font-bold text-[#0F2C59]"
+                                : "text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="truncate">{u.fullName}</span>
+                            <span className="text-[10px] font-bold">
+                              {u.role}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-1 border-t border-slate-100 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleUpdateState({
+                            ...state,
+                            config: { ...state.config, activeUserId: "" },
+                          });
+                          setShowUserMenu(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#B91C1C] hover:bg-rose-50"
+                      >
+                        <LogOut className="h-4 w-4" />
+                        Đăng xuất tài khoản
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-5">
+          {state.config.systemLocked &&
+            activeNav !== "system" &&
+            activeNav !== "results" && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-rose-600" />
+                  Hệ thống đang ở chế độ <strong>KHÓA CHỐT DỮ LIỆU</strong> để
+                  phục vụ chốt biên bản bầu cử.
+                </span>
+                {canAccessNav(currentUser, "system") && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav("system")}
+                    className="rounded-lg bg-rose-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-800"
+                  >
+                    Mở trang Hệ thống
+                  </button>
+                )}
+              </div>
+            )}
+
+          {currentUser.role === "VIEWER" &&
+            (activeNav === "data" || activeNav === "households") && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+                👁 Bạn đang đăng nhập với quyền <strong>Chỉ xem (VIEWER)</strong>{" "}
+                — không thể thêm, sửa hoặc xóa dữ liệu.
+              </div>
+            )}
+
+          <div
+            className={
+              state.config.systemLocked &&
+              activeNav !== "system" &&
+              activeNav !== "results"
+                ? "pointer-events-none select-none opacity-65"
+                : ""
+            }
+          >
+            {activeNav === "dashboard" && (
+              <DashboardPanel
+                state={state}
+                currentUser={currentUser}
+                onChange={handleUpdateState}
+                onNavigate={(nav) => {
+                  if (canAccessNav(currentUser, nav)) setActiveNav(nav);
+                }}
+              />
+            )}
+            {activeNav === "data" && canAccessNav(currentUser, "data") && (
+              <SetupPanel
+                state={state}
+                onChange={handleUpdateState}
+                onReset={handleReset}
+                onImportJson={handleImportJson}
+                onExportJson={handleExportJson}
+              />
+            )}
+            {activeNav === "households" && (
+              <HouseholdsPanel
+                state={state}
+                currentUser={currentUser}
+                onChange={handleUpdateState}
+                globalSearch={globalSearch}
+              />
+            )}
+            {activeNav === "tally" && canAccessNav(currentUser, "tally") && (
+              <TallyPanel
+                state={state}
+                currentUser={currentUser}
+                onChange={handleUpdateState}
+              />
+            )}
+          </div>
+          {activeNav === "results" && (
+            <ResultsPanel state={state} currentUser={currentUser} />
+          )}
+          {activeNav === "profile" && (
+            <ProfilePanel
+              key={currentUser.id}
+              state={state}
+              currentUser={currentUser}
+              onChange={handleUpdateState}
+            />
+          )}
+          {activeNav === "help" && (
+            <HelpPanel onNavigate={(nav) => setActiveNav(nav)} />
+          )}
+          {activeNav === "system" && canAccessNav(currentUser, "system") && (
+            <SystemPanel
+              state={state}
+              currentUser={currentUser}
+              onChange={handleUpdateState}
+              onReset={handleReset}
+              onImportJson={handleImportJson}
+              onExportJson={handleExportJson}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

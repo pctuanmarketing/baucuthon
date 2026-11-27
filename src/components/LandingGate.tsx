@@ -4,10 +4,13 @@ import React, { useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  Building2,
   ClipboardCheck,
   FileText,
+  KeyRound,
   Lock,
   LogIn,
+  Mail,
   MonitorPlay,
   Scale,
   ShieldCheck,
@@ -22,18 +25,30 @@ import {
   UserScope,
   VillageTenant,
 } from "@/types/election";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  loadCommuneUsers,
+  loadElectionState,
+  loadVillagesRegistry,
+  saveCommuneSession,
+  saveCommuneUsers,
+  saveElectionState,
+} from "@/lib/storage";
 
 interface LandingGateProps {
+  mode?: "commune" | "village";
   state: ElectionState;
   villages?: VillageTenant[];
   activeVillageId?: string;
   onSelectVillage?: (villageId: string) => void;
   onUpdateState: (next: ElectionState) => void;
-  onLoginSuccess?: () => void;
+  onLoginSuccess?: (user: SystemUser, villageSlug?: string) => void;
   isAlreadyLoggedIn?: boolean;
+  loggedInTargetHref?: string;
 }
 
 export function LandingGate({
+  mode = "commune",
   state,
   villages = [],
   activeVillageId,
@@ -41,8 +56,11 @@ export function LandingGate({
   onUpdateState,
   onLoginSuccess,
   isAlreadyLoggedIn = false,
+  loggedInTargetHref = "/xa",
 }: LandingGateProps) {
-  const [authTab, setAuthTab] = useState<"login" | "register">("login");
+  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(
+    "login"
+  );
 
   // Register form
   const [regName, setRegName] = useState("");
@@ -60,8 +78,16 @@ export function LandingGate({
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleRegister = (e: React.FormEvent) => {
+  // Forgot password form
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotMsg, setForgotMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegFeedback(null);
 
@@ -81,34 +107,87 @@ export function LandingGate({
       return;
     }
 
-    const existingUsers = state.config.systemUsers ?? [];
-    if (existingUsers.some((u) => u.email.toLowerCase() === emailClean)) {
-      setRegFeedback({
-        type: "error",
-        text: "Email này đã tồn tại trên hệ thống.",
-      });
-      return;
+    const targetVillageId = activeVillageId || state.id;
+
+    if (isSupabaseConfigured()) {
+      setSubmitting(true);
+      try {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: regName.trim(),
+            email: emailClean,
+            phone: regPhone.trim(),
+            password: regPassword,
+            role: regRole,
+            scope: regScope,
+            villageId: regRole === "SUPER_ADMIN" ? undefined : targetVillageId,
+          }),
+        });
+        const json = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          setRegFeedback({
+            type: "error",
+            text: json.error || "Không thể đăng ký tài khoản.",
+          });
+          return;
+        }
+      } finally {
+        setSubmitting(false);
+      }
     }
 
-    const newUser: SystemUser = {
-      id: `u-${Date.now()}`,
-      villageId: activeVillageId || state.id,
-      fullName: regName.trim().toUpperCase(),
-      email: emailClean,
-      phone: regPhone.trim(),
-      role: regRole,
-      scope: regRole === "EDITOR" ? regScope : "all",
-      status: "pending",
-      password: regPassword,
-    };
+    if (regRole === "SUPER_ADMIN") {
+      const communeUsers = loadCommuneUsers();
+      if (communeUsers.some((u) => u.email.toLowerCase() === emailClean)) {
+        setRegFeedback({
+          type: "error",
+          text: "Email này đã tồn tại trên hệ thống Cấp Xã.",
+        });
+        return;
+      }
+      const nextCommuneUser: SystemUser = {
+        id: `sa-${Date.now()}`,
+        fullName: regName.trim().toUpperCase(),
+        email: emailClean,
+        phone: regPhone.trim(),
+        role: "SUPER_ADMIN",
+        scope: "all",
+        status: "pending",
+        password: regPassword,
+      };
+      saveCommuneUsers([...communeUsers, nextCommuneUser]);
+    } else {
+      const existingUsers = state.config.systemUsers ?? [];
+      if (existingUsers.some((u) => u.email.toLowerCase() === emailClean)) {
+        setRegFeedback({
+          type: "error",
+          text: "Email này đã tồn tại trong đơn vị Thôn.",
+        });
+        return;
+      }
 
-    onUpdateState({
-      ...state,
-      config: {
-        ...state.config,
-        systemUsers: [...existingUsers, newUser],
-      },
-    });
+      const newUser: SystemUser = {
+        id: `u-${Date.now()}`,
+        villageId: targetVillageId,
+        fullName: regName.trim().toUpperCase(),
+        email: emailClean,
+        phone: regPhone.trim(),
+        role: regRole,
+        scope: regRole === "EDITOR" ? regScope : "all",
+        status: "pending",
+        password: regPassword,
+      };
+
+      onUpdateState({
+        ...state,
+        config: {
+          ...state.config,
+          systemUsers: [...existingUsers, newUser],
+        },
+      });
+    }
 
     setRegName("");
     setRegEmail("");
@@ -116,20 +195,104 @@ export function LandingGate({
     setRegPassword("");
     setRegFeedback({
       type: "success",
-      text: "Đã gửi yêu cầu đăng ký! Tài khoản đang CHỜ QUẢN TRỊ VIÊN DUYỆT VÀ CẤP QUYỀN tại mục Hệ thống.",
+      text: "Đã gửi yêu cầu đăng ký! Tài khoản đang CHỜ QUẢN TRỊ VIÊN DUYỆT VÀ CẤP QUYỀN trước khi đăng nhập.",
     });
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-
     const emailClean = loginEmail.trim().toLowerCase();
+
+    if (isSupabaseConfigured()) {
+      setSubmitting(true);
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: emailClean, password: loginPassword }),
+        });
+        const json = (await res.json()) as {
+          error?: string;
+          user?: SystemUser & { villageSlug?: string | null };
+        };
+        if (!res.ok || !json.user) {
+          setLoginError(json.error || "Email hoặc mật khẩu không đúng.");
+          return;
+        }
+        if (json.user.role === "SUPER_ADMIN") {
+          saveCommuneSession(json.user);
+        }
+        onLoginSuccess?.(json.user, json.user.villageSlug || undefined);
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    // Local / Offline Auth Mode
+    if (mode === "commune") {
+      // 1. Check SUPER_ADMIN / Commune users first
+      const communeUsers = loadCommuneUsers();
+      const saFound = communeUsers.find(
+        (u) => u.email.toLowerCase() === emailClean
+      );
+      if (saFound) {
+        const expectedPw = saFound.password || "123456";
+        if (loginPassword !== expectedPw) {
+          setLoginError("Mật khẩu không đúng (mặc định tài khoản mẫu: 123456).");
+          return;
+        }
+        if (saFound.status === "pending") {
+          setLoginError("Tài khoản Cấp Xã đang chờ duyệt.");
+          return;
+        }
+        saveCommuneSession(saFound);
+        onLoginSuccess?.(saFound);
+        return;
+      }
+
+      // 2. Search across all local villages so village users can also log in from `/`
+      const allVillages =
+        villages.length > 0 ? villages : await loadVillagesRegistry();
+      for (const v of allVillages) {
+        const vState = await loadElectionState(v.id);
+        const found = (vState.config.systemUsers ?? []).find(
+          (u) => u.email.toLowerCase() === emailClean
+        );
+        if (found) {
+          const expectedPw = found.password || "123456";
+          if (loginPassword !== expectedPw) {
+            setLoginError("Mật khẩu không đúng.");
+            return;
+          }
+          if (found.status === "pending") {
+            setLoginError(
+              `Tài khoản thuộc ${v.name} đang CHỜ QUẢN TRỊ VIÊN DUYỆT.`
+            );
+            return;
+          }
+          await saveElectionState(
+            {
+              ...vState,
+              config: { ...vState.config, activeUserId: found.id },
+            },
+            v.id
+          );
+          onLoginSuccess?.(found, v.slug);
+          return;
+        }
+      }
+
+      setLoginError("Không tìm thấy tài khoản với email này.");
+      return;
+    }
+
+    // Village-specific mode (/thon/[slug])
     const users = state.config.systemUsers ?? [];
     const found = users.find((u) => u.email.toLowerCase() === emailClean);
-
     if (!found) {
-      setLoginError("Không tìm thấy tài khoản với email này.");
+      setLoginError("Không tìm thấy tài khoản trong đơn vị Thôn này.");
       return;
     }
     const expectedPw = found.password || "123456";
@@ -141,7 +304,7 @@ export function LandingGate({
     }
     if (found.status === "pending") {
       setLoginError(
-        "Tài khoản của bạn đang CHỜ QUẢN TRỊ VIÊN DUYỆT và cấp quyền. Chưa thể truy cập vào hệ thống bầu cử."
+        "Tài khoản của bạn đang CHỜ QUẢN TRỊ VIÊN THÔN DUYỆT và cấp quyền."
       );
       return;
     }
@@ -153,7 +316,47 @@ export function LandingGate({
         activeUserId: found.id,
       },
     });
-    onLoginSuccess?.();
+    onLoginSuccess?.(found);
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotMsg(null);
+    const emailClean = forgotEmail.trim().toLowerCase();
+    if (!emailClean) return;
+
+    setSubmitting(true);
+    try {
+      const redirectTo =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/dat-lai-mat-khau`
+          : undefined;
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: emailClean, redirectTo }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setForgotMsg({
+          type: "error",
+          text: json.error || "Không thể xử lý yêu cầu đặt lại mật khẩu.",
+        });
+      } else {
+        setForgotMsg({
+          type: "success",
+          text:
+            json.message ||
+            "Đã gửi yêu cầu khôi phục mật khẩu. Vui lòng kiểm tra email.",
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -167,26 +370,31 @@ export function LandingGate({
             </div>
             <div>
               <div className="font-serif text-sm font-bold uppercase tracking-wide text-[#0F2C59]">
-                Hệ thống Bầu cử &amp; Kiểm phiếu cấp Thôn
+                {mode === "village"
+                  ? `Cổng Bầu cử ${state.config.village}`
+                  : "Hệ thống Bầu cử & Kiểm phiếu cấp Thôn"}
               </div>
               <div className="text-[11px] text-slate-500">
-                {state.config.village} • {state.config.commune} • Nhiệm kỳ{" "}
-                {state.config.term}
+                {mode === "village"
+                  ? `${state.config.village} • ${state.config.commune} • Nhiệm kỳ ${state.config.term}`
+                  : `${state.config.commune} • ${state.config.province} • Nền tảng Đa Thôn`}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <Link
-              href="/xa"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-[#E0ECFA]/60 px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-[#E0ECFA]"
-            >
-              <ShieldCheck className="h-4 w-4 text-[#1D4ED8]" />
-              Cổng Cấp Xã
-            </Link>
+            {mode === "village" && (
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50"
+              >
+                <Building2 className="h-4 w-4 text-[#1D4ED8]" />
+                Trang chủ Xã
+              </Link>
+            )}
             <Link
               href={`/present?village=${encodeURIComponent(
-                activeVillageId || "an-trach"
+                activeVillageId || state.id || "an-trach"
               )}`}
               className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50 sm:inline-flex"
             >
@@ -195,10 +403,10 @@ export function LandingGate({
             </Link>
             {isAlreadyLoggedIn && (
               <Link
-                href="/"
+                href={loggedInTargetHref}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-800"
               >
-                Vào bàn điều hành
+                {mode === "commune" ? "Vào Cổng Cấp Xã" : "Vào bàn điều hành"}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             )}
@@ -216,33 +424,33 @@ export function LandingGate({
               Chuẩn Luật Dân chủ ở cơ sở 2022/2026 &amp; NĐ 185/2026
             </div>
             <h1 className="font-serif text-3xl font-bold leading-tight sm:text-4xl">
-              Nền tảng Số hóa Tổ chức Bầu cử &amp; Kiểm phiếu Minh bạch tại
-              Cộng đồng Dân cư
+              {mode === "village"
+                ? `Hội nghị Bầu cử ${state.config.village} — Minh bạch & Chính xác`
+                : "Nền tảng Số hóa Tổ chức Bầu cử & Kiểm phiếu Đa Thôn Cấp Xã"}
             </h1>
             <p className="max-w-2xl text-sm leading-relaxed text-[#E0ECFA]">
-              Cán bộ Tổ bầu cử vui lòng <strong>Đăng nhập</strong> hoặc{" "}
-              <strong>Đăng ký tài khoản</strong> và chờ Quản trị viên duyệt, cấp
-              quyền trước khi truy cập vào phân hệ thao tác bầu cử &amp; kiểm
-              phiếu.
+              {mode === "village"
+                ? `Cán bộ Tổ bầu cử ${state.config.village} vui lòng Đăng nhập hoặc Đăng ký tài khoản để được Quản trị viên thôn duyệt và cấp quyền thao tác.`
+                : "Cán bộ Cấp Xã đăng nhập để vào Cổng điều hành (/xa) khởi tạo, sửa, xóa đơn vị Thôn, cấp tài khoản ADMIN cao nhất và tạo đường dẫn làm việc riêng cho từng Thôn."}
             </p>
 
             <div className="grid gap-3 pt-2 sm:grid-cols-2">
               {[
                 {
-                  label: "Quản trị (ADMIN)",
-                  desc: "Toàn quyền hệ thống, duyệt & cấp quyền tài khoản, mở khóa chốt & sao lưu",
+                  label: "Cấp Xã (SUPER_ADMIN)",
+                  desc: "Thêm/Sửa/Xóa thôn, cấp ADMIN thôn, tạo link riêng từng thôn & tổng hợp toàn Xã",
                 },
                 {
-                  label: "Quản lý (MANAGER)",
-                  desc: "Điều hành giai đoạn, ứng cử viên, cử tri hộ, kiểm phiếu & xuất biên bản",
+                  label: "Quản trị Thôn (ADMIN)",
+                  desc: "Toàn quyền cấu hình thôn, duyệt tài khoản, mở khóa chốt & sao lưu",
                 },
                 {
-                  label: "Kiểm phiếu (EDITOR)",
-                  desc: "Điểm danh hộ & kiểm phiếu phân cấp từng mục: Thôn trưởng / Thanh tra",
+                  label: "Quản lý & Kiểm phiếu",
+                  desc: "Điều hành giai đoạn, Cử tri hộ, nhập phiếu siêu tốc theo từng mục bầu",
                 },
                 {
-                  label: "Chỉ xem (VIEWER)",
-                  desc: "Giám sát tiến độ, xem danh sách hộ (che CCCD), bảng xếp hạng & kết quả",
+                  label: "Giám sát (VIEWER)",
+                  desc: "Theo dõi tiến độ dự họp, bảng xếp hạng trúng cử & màn hình trình chiếu",
                 },
               ].map((role) => (
                 <div
@@ -262,7 +470,7 @@ export function LandingGate({
 
           {/* Right Auth Card */}
           <div className="rounded-2xl bg-white p-6 text-[#0F2C59] shadow-2xl lg:col-span-5">
-            {villages.length > 0 && onSelectVillage && (
+            {mode === "village" && villages.length > 0 && onSelectVillage && (
               <div className="mb-4 rounded-xl border border-[#1D4ED8]/20 bg-[#E0ECFA]/40 p-3">
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#0F2C59]">
                   Đơn vị Thôn / Khu vực bầu cử
@@ -281,11 +489,12 @@ export function LandingGate({
               </div>
             )}
 
-            <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-[#F4F6F9] p-1">
+            {/* 3 Tabs: Login / Register / Forgot */}
+            <div className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-[#F4F6F9] p-1">
               <button
                 type="button"
                 onClick={() => setAuthTab("login")}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold transition ${
+                className={`flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-extrabold transition ${
                   authTab === "login"
                     ? "bg-[#0F2C59] text-white shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
@@ -297,18 +506,30 @@ export function LandingGate({
               <button
                 type="button"
                 onClick={() => setAuthTab("register")}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold transition ${
+                className={`flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-extrabold transition ${
                   authTab === "register"
                     ? "bg-[#1D4ED8] text-white shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                Đăng ký tài khoản
+                Đăng ký
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthTab("forgot")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-extrabold transition ${
+                  authTab === "forgot"
+                    ? "bg-[#B91C1C] text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Quên MK
               </button>
             </div>
 
-            {authTab === "login" ? (
+            {authTab === "login" && (
               <form onSubmit={handleLogin} className="space-y-3.5">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -317,16 +538,29 @@ export function LandingGate({
                   <input
                     type="email"
                     required
-                    placeholder="tobaucu.antrach@hoatien.gov.vn"
+                    placeholder={
+                      mode === "commune"
+                        ? "xahoatien@hoatien.gov.vn"
+                        : "tobaucu.antrach@hoatien.gov.vn"
+                    }
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Mật khẩu
-                  </label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Mật khẩu
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setAuthTab("forgot")}
+                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  </div>
                   <input
                     type="password"
                     required
@@ -345,23 +579,44 @@ export function LandingGate({
 
                 <button
                   type="submit"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-blue-800"
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-blue-800 disabled:opacity-60"
                 >
                   <Lock className="h-4 w-4" />
-                  Đăng nhập vào hệ thống
+                  {submitting
+                    ? "Đang xác thực..."
+                    : mode === "commune"
+                    ? "Đăng nhập Cổng điều hành"
+                    : "Đăng nhập vào Thôn"}
                 </button>
 
                 <div className="rounded-xl border border-[#E0ECFA] bg-[#E0ECFA]/40 px-3.5 py-2.5 text-[11px] text-slate-600">
-                  <div className="font-bold text-[#0F2C59]">
-                    Tài khoản Quản trị (ADMIN) mặc định:
-                  </div>
-                  <div className="mt-0.5 font-mono">
-                    Email: <strong>tobaucu.antrach@hoatien.gov.vn</strong> •
-                    Mật khẩu: <strong>123456</strong>
-                  </div>
+                  {mode === "commune" ? (
+                    <>
+                      <div className="font-bold text-[#0F2C59]">
+                        Tài khoản Quản trị Cấp Xã (SUPER_ADMIN) mẫu:
+                      </div>
+                      <div className="mt-0.5 font-mono">
+                        Email: <strong>xahoatien@hoatien.gov.vn</strong> • Mật
+                        khẩu: <strong>123456</strong>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-bold text-[#0F2C59]">
+                        Tài khoản Quản trị Thôn (ADMIN) mặc định:
+                      </div>
+                      <div className="mt-0.5 font-mono">
+                        Email: <strong>tobaucu.antrach@hoatien.gov.vn</strong>{" "}
+                        • Mật khẩu: <strong>123456</strong>
+                      </div>
+                    </>
+                  )}
                 </div>
               </form>
-            ) : (
+            )}
+
+            {authTab === "register" && (
               <form onSubmit={handleRegister} className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -437,6 +692,11 @@ export function LandingGate({
                         Quản lý điều hành (MANAGER)
                       </option>
                       <option value="VIEWER">Giám sát / Chỉ xem (VIEWER)</option>
+                      {mode === "commune" && (
+                        <option value="SUPER_ADMIN">
+                          Quản trị Cấp Xã (SUPER_ADMIN)
+                        </option>
+                      )}
                     </select>
                   </div>
 
@@ -448,9 +708,7 @@ export function LandingGate({
                       <select
                         value={regScope}
                         onChange={(e) =>
-                          setRegScope(
-                            e.target.value as "all" | "truong_thon" | "bttnd"
-                          )
+                          setRegScope(e.target.value as UserScope)
                         }
                         className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold"
                       >
@@ -476,10 +734,55 @@ export function LandingGate({
 
                 <button
                   type="submit"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#B91C1C] px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-red-800"
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#B91C1C] px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-red-800 disabled:opacity-60"
                 >
                   <UserPlus className="h-4 w-4" />
-                  Gửi đăng ký chờ duyệt
+                  {submitting ? "Đang gửi..." : "Gửi đăng ký chờ duyệt"}
+                </button>
+              </form>
+            )}
+
+            {authTab === "forgot" && (
+              <form onSubmit={handleForgotPassword} className="space-y-3.5">
+                <div className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                  Nhập email tài khoản đã đăng ký. Hệ thống sẽ gửi liên kết đặt
+                  lại mật khẩu qua email (hoặc hướng dẫn cấp lại qua Quản trị
+                  viên).
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Email tài khoản *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="canbo@hoatien.gov.vn"
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {forgotMsg && (
+                  <div
+                    className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${
+                      forgotMsg.type === "success"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-rose-50 text-rose-800"
+                    }`}
+                  >
+                    {forgotMsg.text}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F2C59] px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-[#13356b] disabled:opacity-60"
+                >
+                  <Mail className="h-4 w-4" />
+                  {submitting ? "Đang gửi..." : "Gửi yêu cầu đặt lại mật khẩu"}
                 </button>
               </form>
             )}
@@ -491,7 +794,7 @@ export function LandingGate({
       <section className="mx-auto max-w-7xl px-5 py-12">
         <div className="mb-8 text-center">
           <h2 className="font-serif text-2xl font-bold text-[#0F2C59]">
-            Tính năng nổi bật dành cho Tổ bầu cử &amp; Ban kiểm phiếu
+            Tính năng nổi bật dành cho Cấp Xã &amp; Tổ bầu cử từng Thôn
           </h2>
           <p className="mt-1 text-xs text-slate-500">
             Thiết kế chuyên biệt cho quy trình họp cộng đồng dân cư tại Thôn /
@@ -501,6 +804,11 @@ export function LandingGate({
 
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {[
+            {
+              icon: Building2,
+              title: "Điều hành Đa Thôn (/xa)",
+              desc: "Thêm/sửa/xóa đơn vị thôn, cấp tài khoản ADMIN riêng và tạo link truy cập độc lập cho từng thôn.",
+            },
             {
               icon: Users,
               title: "Cử tri hộ & Excel",
@@ -512,14 +820,9 @@ export function LandingGate({
               desc: "Tự động tách 1 ứng viên (Đồng ý / Không đồng ý) và nhiều ứng viên (Gạch tên nhanh).",
             },
             {
-              icon: ShieldCheck,
-              title: "Phân quyền chặt chẽ",
-              desc: "Duyệt tài khoản mới, phân cấp kiểm phiếu riêng từng vị trí hoặc chỉ xem.",
-            },
-            {
               icon: FileText,
               title: "Biên bản Mẫu 02 & 03",
-              desc: "Xuất trực tiếp file Word chuẩn Nghị định 59/2023 và báo cáo Excel tổng hợp.",
+              desc: "Xuất trực tiếp file Word chuẩn Nghị định 59/2023 và báo cáo Excel tổng hợp toàn Xã.",
             },
           ].map((f) => {
             const Icon = f.icon;

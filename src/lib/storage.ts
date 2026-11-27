@@ -1,5 +1,5 @@
 import { openDB, IDBPDatabase } from "idb";
-import { ElectionState, VillageTenant } from "@/types/election";
+import { ElectionState, SystemUser, VillageTenant } from "@/types/election";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeVillageRealtime } from "@/lib/supabase/realtime";
@@ -9,7 +9,19 @@ const STORE_NAME = "elections";
 const LEGACY_STATE_KEY = "current-election";
 const VILLAGES_STORAGE_KEY = "bau_cu_thon_villages_v1";
 const ACTIVE_VILLAGE_KEY = "bau_cu_thon_active_village_v1";
+const COMMUNE_SESSION_KEY = "bau_cu_thon_commune_session_v1";
+const COMMUNE_USERS_KEY = "bau_cu_thon_commune_users_v1";
 const CHANNEL_NAME = "bau_cu_thon_sync";
+
+export const DEFAULT_SUPER_ADMIN_USER: SystemUser = {
+  id: "sa-1",
+  fullName: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
+  email: "xahoatien@hoatien.gov.vn",
+  phone: "02363686868",
+  role: "SUPER_ADMIN",
+  scope: "all",
+  status: "active",
+};
 
 export const DEFAULT_VILLAGE_TENANT: VillageTenant = {
   id: "an-trach",
@@ -161,6 +173,189 @@ export async function createVillageTenant(input: {
   );
 
   return newVillage;
+}
+
+export async function loadVillageBySlug(
+  slug: string
+): Promise<VillageTenant | null> {
+  const list = await loadVillagesRegistry();
+  return (
+    list.find((v) => v.slug === slug || v.id === slug) ?? null
+  );
+}
+
+export async function updateVillageTenant(
+  villageId: string,
+  patch: Partial<Pick<VillageTenant, "name" | "code" | "slug" | "commune" | "province" | "status">>
+): Promise<VillageTenant | null> {
+  if (isSupabaseConfigured()) {
+    const res = await fetch(`/api/villages/${villageId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { village: VillageTenant };
+      await loadVillagesRegistry();
+      return json.village;
+    }
+  }
+
+  const current = await loadVillagesRegistry();
+  let updated: VillageTenant | null = null;
+  const nextList = current.map((v) => {
+    if (v.id !== villageId && v.slug !== villageId) return v;
+    updated = { ...v, ...patch };
+    return updated;
+  });
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(VILLAGES_STORAGE_KEY, JSON.stringify(nextList));
+  }
+  if (updated) {
+    const st = await loadElectionState(villageId);
+    await saveElectionState(
+      {
+        ...st,
+        config: {
+          ...st.config,
+          village: (updated as VillageTenant).name,
+          commune: (updated as VillageTenant).commune,
+          province: (updated as VillageTenant).province,
+        },
+      },
+      villageId
+    );
+  }
+  return updated;
+}
+
+export async function deleteVillageTenant(villageId: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    await fetch(`/api/villages/${villageId}`, { method: "DELETE" });
+  }
+
+  const current = await loadVillagesRegistry();
+  const nextList = current.filter(
+    (v) => v.id !== villageId && v.slug !== villageId
+  );
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(VILLAGES_STORAGE_KEY, JSON.stringify(nextList));
+    window.localStorage.removeItem(stateStorageKey(villageId));
+  }
+  try {
+    const db = await getDB();
+    await db.delete(STORE_NAME, stateStorageKey(villageId));
+  } catch {
+    // ignore
+  }
+}
+
+export async function provisionVillageAdmin(
+  villageId: string,
+  input: {
+    fullName: string;
+    email: string;
+    phone?: string;
+    password: string;
+  }
+): Promise<SystemUser> {
+  const fullName = input.fullName.trim().toUpperCase();
+  const email = input.email.trim().toLowerCase();
+  const phone = input.phone?.trim() || "";
+
+  if (isSupabaseConfigured()) {
+    const res = await fetch(`/api/villages/${villageId}/admin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fullName, email, phone, password: input.password }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { admin: SystemUser };
+      return json.admin;
+    }
+  }
+
+  const st = await loadElectionState(villageId);
+  const existing = st.config.systemUsers ?? [];
+  const found = existing.find((u) => u.email.toLowerCase() === email);
+  const adminUser: SystemUser = found
+    ? {
+        ...found,
+        villageId,
+        fullName,
+        phone,
+        role: "ADMIN",
+        scope: "all",
+        status: "active",
+        password: input.password,
+      }
+    : {
+        id: `u-adm-${Date.now()}`,
+        villageId,
+        fullName,
+        email,
+        phone,
+        role: "ADMIN",
+        scope: "all",
+        status: "active",
+        password: input.password,
+      };
+
+  const nextUsers = found
+    ? existing.map((u) => (u.email.toLowerCase() === email ? adminUser : u))
+    : [...existing, adminUser];
+
+  await saveElectionState(
+    {
+      ...st,
+      config: {
+        ...st.config,
+        headOfCommittee: fullName,
+        systemUsers: nextUsers,
+      },
+    },
+    villageId
+  );
+
+  return adminUser;
+}
+
+export function loadCommuneUsers(): SystemUser[] {
+  if (typeof window === "undefined") return [DEFAULT_SUPER_ADMIN_USER];
+  try {
+    const raw = window.localStorage.getItem(COMMUNE_USERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SystemUser[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [DEFAULT_SUPER_ADMIN_USER];
+}
+
+export function saveCommuneUsers(users: SystemUser[]): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(COMMUNE_USERS_KEY, JSON.stringify(users));
+}
+
+export function loadCommuneSession(): SystemUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(COMMUNE_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as SystemUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCommuneSession(user: SystemUser | null): void {
+  if (typeof window === "undefined") return;
+  if (!user) {
+    window.localStorage.removeItem(COMMUNE_SESSION_KEY);
+  } else {
+    window.localStorage.setItem(COMMUNE_SESSION_KEY, JSON.stringify(user));
+  }
 }
 
 function stateStorageKey(villageId: string): string {

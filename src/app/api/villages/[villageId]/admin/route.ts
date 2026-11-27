@@ -1,0 +1,148 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ villageId: string }> }
+) {
+  const { villageId } = await context.params;
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ mode: "local", admins: [] });
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ mode: "local", admins: [] });
+  }
+
+  const { data, error } = await admin
+    .from("profiles")
+    .select("id, village_id, full_name, email, phone, role, scope, status")
+    .eq("village_id", villageId)
+    .eq("role", "ADMIN");
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json({
+    mode: "supabase",
+    admins: (data ?? []).map((p) => ({
+      id: p.id,
+      villageId: p.village_id,
+      fullName: p.full_name,
+      email: p.email,
+      phone: p.phone ?? "",
+      role: p.role,
+      scope: p.scope,
+      status: p.status,
+    })),
+  });
+}
+
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ villageId: string }> }
+) {
+  const { villageId } = await context.params;
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ ok: true, mode: "local" });
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json(
+      { error: "Thiếu SUPABASE_SERVICE_ROLE_KEY trên server." },
+      { status: 500 }
+    );
+  }
+
+  const body = (await req.json()) as {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    password?: string;
+  };
+
+  const email = body.email?.trim().toLowerCase();
+  const fullName = body.fullName?.trim().toUpperCase();
+  const password = body.password ?? "";
+  if (!email || !fullName || password.length < 6) {
+    return NextResponse.json(
+      { error: "Vui lòng nhập Họ tên, Email và Mật khẩu tối thiểu 6 ký tự." },
+      { status: 400 }
+    );
+  }
+
+  // Check if profile already exists
+  const { data: existingProfile } = await admin
+    .from("profiles")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+
+  let userId = existingProfile?.id as string | undefined;
+
+  if (userId) {
+    const { error: updAuthErr } = await admin.auth.admin.updateUserById(
+      userId,
+      { password }
+    );
+    if (updAuthErr) {
+      return NextResponse.json({ error: updAuthErr.message }, { status: 400 });
+    }
+  } else {
+    const { data: created, error: createErr } =
+      await admin.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+      });
+    if (createErr || !created.user) {
+      return NextResponse.json(
+        { error: createErr?.message || "Không thể tạo tài khoản Auth." },
+        { status: 400 }
+      );
+    }
+    userId = created.user.id;
+  }
+
+  const { data: prof, error: profErr } = await admin
+    .from("profiles")
+    .upsert(
+      {
+        id: userId,
+        village_id: villageId,
+        full_name: fullName,
+        email,
+        phone: body.phone?.trim() || "",
+        role: "ADMIN",
+        scope: "all",
+        status: "active",
+      },
+      { onConflict: "id" }
+    )
+    .select()
+    .single();
+
+  if (profErr) {
+    return NextResponse.json({ error: profErr.message }, { status: 400 });
+  }
+
+  return NextResponse.json(
+    {
+      admin: {
+        id: prof.id,
+        villageId: prof.village_id,
+        fullName: prof.full_name,
+        email: prof.email,
+        phone: prof.phone ?? "",
+        role: prof.role,
+        scope: prof.scope,
+        status: prof.status,
+      },
+    },
+    { status: 201 }
+  );
+}
