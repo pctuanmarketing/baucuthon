@@ -27,11 +27,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Thiếu cấu hình Supabase." }, { status: 500 });
   }
 
-  // Bootstrap initial SUPER_ADMIN once if database has no SUPER_ADMIN yet
-  if (email === "xahoatien@hoatien.gov.vn" && password === "123456") {
-    const { data: existingAdmins, error: countErr } = await admin
+  // Bootstrap or ensure owner SUPER_ADMIN account on Supabase
+  if (email === "pctuanit@gmail.com" && password === "BauCuThon2026") {
+    const { data: existingOwner, error: countErr } = await admin
       .from("profiles")
       .select("id")
+      .eq("email", email)
       .eq("role", "SUPER_ADMIN")
       .limit(1);
 
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!existingAdmins || existingAdmins.length === 0) {
+    if (!existingOwner || existingOwner.length === 0) {
       const { data: listData, error: listErr } =
         await admin.auth.admin.listUsers();
       if (listErr) {
@@ -54,6 +55,15 @@ export async function POST(req: NextRequest) {
           { error: `Lỗi Supabase Admin Auth: ${listErr.message}` },
           { status: 500 }
         );
+      }
+
+      // Remove legacy demo SUPER_ADMIN if present
+      const legacyAuth = listData?.users?.find(
+        (u) => u.email?.toLowerCase() === "xahoatien@hoatien.gov.vn"
+      );
+      if (legacyAuth) {
+        await admin.from("profiles").delete().eq("id", legacyAuth.id);
+        await admin.auth.admin.deleteUser(legacyAuth.id);
       }
 
       const existingAuth = listData?.users?.find(
@@ -95,9 +105,9 @@ export async function POST(req: NextRequest) {
         {
           id: saId,
           village_id: null,
-          full_name: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
+          full_name: "PHẠM CÔNG TUÂN",
           email,
-          phone: "02363686868",
+          phone: "0916199945",
           role: "SUPER_ADMIN",
           scope: "all",
           status: "active",

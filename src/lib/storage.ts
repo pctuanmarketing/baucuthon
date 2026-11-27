@@ -15,12 +15,13 @@ const CHANNEL_NAME = "bau_cu_thon_sync";
 
 export const DEFAULT_SUPER_ADMIN_USER: SystemUser = {
   id: "sa-1",
-  fullName: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
-  email: "xahoatien@hoatien.gov.vn",
-  phone: "02363686868",
+  fullName: "PHẠM CÔNG TUÂN",
+  email: "pctuanit@gmail.com",
+  phone: "0916199945",
   role: "SUPER_ADMIN",
   scope: "all",
   status: "active",
+  password: "BauCuThon2026",
 };
 
 export const DEFAULT_VILLAGE_TENANT: VillageTenant = {

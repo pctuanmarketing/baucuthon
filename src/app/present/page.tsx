@@ -224,10 +224,13 @@ export default function PresentPage() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between pt-2 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-slate-400">
           <span className="flex items-center gap-1.5">
             <Award className="h-4 w-4 text-amber-400" />
             Hiển thị công khai đồng bộ trực tiếp từ bàn kiểm phiếu
+          </span>
+          <span>
+            Tác giả: Phạm Công Tuân • pctuanit@gmail.com • 0916199945
           </span>
           <span>
             Cập nhật dữ liệu lúc:{" "}

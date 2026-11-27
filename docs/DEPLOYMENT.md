@@ -24,10 +24,7 @@
 2. Vào **Supabase Dashboard → Authentication → URL Configuration**:
    - **Site URL:** `https://<ten-mien-vercel>`
    - **Redirect URLs:** thêm `https://<ten-mien-vercel>/**` và `http://localhost:3000/**` → **Save**.
-3. Truy cập `https://<ten-mien-vercel>` và đăng nhập bằng tài khoản `SUPER_ADMIN` khởi tạo lần đầu:
-   - Email: `xahoatien@hoatien.gov.vn`
-   - Mật khẩu: `123456`
-   - *(Sau khi vào `/xa`, nên đổi mật khẩu hoặc tạo tài khoản `SUPER_ADMIN` riêng cho cán bộ phụ trách).*
+3. Truy cập `https://<ten-mien-vercel>` và đăng nhập bằng tài khoản Quản trị Cấp Xã (`SUPER_ADMIN`) đã cấu hình để vào `/xa`.
 
 ## 4. Xử lý Sự cố Thường gặp
 

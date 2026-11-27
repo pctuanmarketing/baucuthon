@@ -469,8 +469,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                   TỔ BẦU CỬ • {village.code}
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500">
-                  Link riêng: /thon/{village.slug}
+                <div className="mt-0.5 text-[10px] text-slate-400">
+                  Tác giả: <strong className="text-[#fef08a]">Phạm Công Tuân</strong>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  pctuanit@gmail.com • 0916199945
                 </div>
               </>
             ) : (

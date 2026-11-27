@@ -84,15 +84,11 @@ Mở http://localhost:3000 trên trình duyệt.
 
 ---
 
-## Tài khoản mặc định (Khởi tạo lần đầu)
+## Thông tin Tác giả & Liên hệ Hỗ trợ
 
-- **Quản trị Cấp Xã (`SUPER_ADMIN` tại `/` → vào `/xa`):**
-  - Email: `xahoatien@hoatien.gov.vn`
-  - Mật khẩu: `123456`
-  - *(Trên Supabase mới, lần đăng nhập đầu tiên sẽ tự động khởi tạo `SUPER_ADMIN` một lần duy nhất).*
-- **Quản trị Thôn (`ADMIN` tại `/thon/[slug]`):**
-  - Được cấp trực tiếp bởi `SUPER_ADMIN` trong `/xa` (mục **Cấp / Đổi TK ADMIN Thôn**).
-  - Ở chế độ Local (không nối Supabase), Thôn An Trạch có tài khoản mẫu `tobaucu.antrach@hoatien.gov.vn` / `123456`.
+- **Tác giả:** Phạm Công Tuân
+- **Email:** pctuanit@gmail.com
+- **Điện thoại:** 0916199945
 
 ---
 

@@ -583,11 +583,7 @@ export function LandingGate({
                   <input
                     type="email"
                     required
-                    placeholder={
-                      mode === "commune"
-                        ? "xahoatien@hoatien.gov.vn"
-                        : "tobaucu.antrach@hoatien.gov.vn"
-                    }
+                    placeholder="email@hoatien.gov.vn"
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
@@ -634,36 +630,6 @@ export function LandingGate({
                     ? "Đăng nhập Cổng điều hành"
                     : "Đăng nhập vào Thôn"}
                 </button>
-
-                <div className="rounded-xl border border-[#E0ECFA] bg-[#E0ECFA]/40 px-3.5 py-2.5 text-[11px] text-slate-600">
-                  {mode === "commune" ? (
-                    <>
-                      <div className="font-bold text-[#0F2C59]">
-                        Tài khoản Quản trị Cấp Xã (SUPER_ADMIN) mẫu:
-                      </div>
-                      <div className="mt-0.5 font-mono">
-                        Email: <strong>xahoatien@hoatien.gov.vn</strong> • Mật
-                        khẩu: <strong>123456</strong>
-                      </div>
-                    </>
-                  ) : !isSupabaseConfigured() &&
-                    state.config.village.toLowerCase().includes("an trạch") ? (
-                    <>
-                      <div className="font-bold text-[#0F2C59]">
-                        Tài khoản Quản trị Thôn (ADMIN) mặc định:
-                      </div>
-                      <div className="mt-0.5 font-mono">
-                        Email: <strong>tobaucu.antrach@hoatien.gov.vn</strong>{" "}
-                        • Mật khẩu: <strong>123456</strong>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="text-slate-600">
-                      Đăng nhập bằng tài khoản <strong>ADMIN Thôn</strong> hoặc
-                      tài khoản cán bộ Tổ bầu cử đã được duyệt.
-                    </div>
-                  )}
-                </div>
               </form>
             )}
 
@@ -894,6 +860,22 @@ export function LandingGate({
           })}
         </div>
       </section>
+
+      {/* Author Footer */}
+      <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-600">
+        <div className="mx-auto max-w-7xl px-5">
+          Hệ thống Bầu cử &amp; Kiểm phiếu Điện tử • Tác giả:{" "}
+          <strong className="text-[#0F2C59]">Phạm Công Tuân</strong> • Email:{" "}
+          <a
+            href="mailto:pctuanit@gmail.com"
+            className="font-semibold text-[#1D4ED8] hover:underline"
+          >
+            pctuanit@gmail.com
+          </a>{" "}
+          • Điện thoại:{" "}
+          <strong className="font-mono text-[#0F2C59]">0916199945</strong>
+        </div>
+      </footer>
     </div>
   );
 }

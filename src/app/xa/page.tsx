@@ -485,12 +485,21 @@ export default function CommunePortalPage() {
         {/* Sidebar Footer */}
         <div className="border-t border-white/10 p-3">
           {sidebarOpen ? (
-            <div className="rounded-xl bg-slate-900/70 px-3 py-2.5 text-[11px]">
-              <div className="truncate font-bold text-white">
-                {communeUser.fullName}
+            <div className="space-y-2">
+              <div className="rounded-xl bg-slate-900/70 px-3 py-2 text-[11px]">
+                <div className="truncate font-bold text-white">
+                  {communeUser.fullName}
+                </div>
+                <div className="truncate text-[10px] text-slate-400">
+                  {communeUser.email}
+                </div>
               </div>
-              <div className="truncate text-[10px] text-slate-400">
-                {communeUser.email}
+              <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[10px] leading-relaxed text-slate-300">
+                <div className="font-bold text-[#fef08a]">
+                  Tác giả: Phạm Công Tuân
+                </div>
+                <div>pctuanit@gmail.com</div>
+                <div className="font-mono">ĐT: 0916199945</div>
               </div>
             </div>
           ) : (
