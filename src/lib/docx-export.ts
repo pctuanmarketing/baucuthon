@@ -1,0 +1,484 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from "docx";
+import { saveAs } from "file-saver";
+import {
+  ElectionConfig,
+  PositionResult,
+  PositionType,
+} from "@/types/election";
+
+const FONT = "Times New Roman";
+
+function p(
+  text: string,
+  options?: {
+    bold?: boolean;
+    italic?: boolean;
+    size?: number;
+    align?: (typeof AlignmentType)[keyof typeof AlignmentType];
+    spacingAfter?: number;
+    spacingBefore?: number;
+  }
+) {
+  return new Paragraph({
+    alignment: options?.align ?? AlignmentType.LEFT,
+    spacing: {
+      before: options?.spacingBefore ?? 60,
+      after: options?.spacingAfter ?? 80,
+      line: 276,
+    },
+    children: [
+      new TextRun({
+        text,
+        font: FONT,
+        size: options?.size ?? 26, // 13pt = 26 half-points
+        bold: options?.bold ?? false,
+        italics: options?.italic ?? false,
+      }),
+    ],
+  });
+}
+
+function headerBlock(config: ElectionConfig, formLabel: string) {
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  };
+
+  return [
+    p(formLabel, {
+      align: AlignmentType.RIGHT,
+      italic: true,
+      size: 22,
+      spacingAfter: 100,
+    }),
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 42, type: WidthType.PERCENTAGE },
+              borders: noBorder,
+              children: [
+                p(`UBND ${config.commune.toUpperCase()}`, {
+                  align: AlignmentType.CENTER,
+                  size: 24,
+                  spacingAfter: 20,
+                }),
+                p(`BAN TỔ CHỨC BẦU CỬ /`, {
+                  align: AlignmentType.CENTER,
+                  bold: true,
+                  size: 24,
+                  spacingAfter: 20,
+                }),
+                p(`${config.village.toUpperCase()}`, {
+                  align: AlignmentType.CENTER,
+                  bold: true,
+                  size: 24,
+                }),
+              ],
+            }),
+            new TableCell({
+              width: { size: 58, type: WidthType.PERCENTAGE },
+              borders: noBorder,
+              children: [
+                p("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", {
+                  align: AlignmentType.CENTER,
+                  bold: true,
+                  size: 24,
+                  spacingAfter: 20,
+                }),
+                p("Độc lập - Tự do - Hạnh phúc", {
+                  align: AlignmentType.CENTER,
+                  bold: true,
+                  size: 26,
+                  spacingAfter: 40,
+                }),
+                p(
+                  `${config.commune}, ngày ... tháng ... năm ${
+                    config.electionDate.slice(0, 4) || "2026"
+                  }`,
+                  {
+                    align: AlignmentType.CENTER,
+                    italic: true,
+                    size: 24,
+                  }
+                ),
+              ],
+            }),
+          ],
+        }),
+      ],
+    }),
+  ];
+}
+
+function cell(
+  text: string,
+  bold = false,
+  align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT
+) {
+  return new TableCell({
+    margins: { top: 80, bottom: 80, left: 100, right: 100 },
+    children: [
+      p(text, {
+        bold,
+        align,
+        size: 24,
+        spacingBefore: 0,
+        spacingAfter: 0,
+      }),
+    ],
+  });
+}
+
+export async function exportMau02Docx(
+  config: ElectionConfig,
+  position: PositionType,
+  result: PositionResult
+) {
+  const posTitle =
+    position === "truong_thon"
+      ? `BẦU TRƯỞNG THÔN (${config.village.toUpperCase()})`
+      : `BẦU THÀNH VIÊN BAN THANH TRA NHÂN DÂN`;
+
+  const attendancePct =
+    config.totalHouseholds > 0
+      ? ((config.attendingHouseholds / config.totalHouseholds) * 100).toFixed(1)
+      : "0";
+
+  const candidateRows = result.candidateResults.map(
+    (item, idx) =>
+      new TableRow({
+        children: [
+          cell(String(idx + 1), false, AlignmentType.CENTER),
+          cell(item.candidate.fullName, item.isElected),
+          cell(item.candidate.birthYear, false, AlignmentType.CENTER),
+          cell(String(item.votes), true, AlignmentType.CENTER),
+          cell(`${item.percentage}%`, false, AlignmentType.CENTER),
+          cell(
+            item.isElected ? "Trúng cử" : "Không trúng cử",
+            item.isElected,
+            AlignmentType.CENTER
+          ),
+        ],
+      })
+  );
+
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  };
+
+  const electedNames = result.candidateResults
+    .filter((c) => c.isElected)
+    .map((c) => `${c.candidate.fullName} (${c.votes} phiếu - ${c.percentage}%)`)
+    .join("; ");
+
+  const doc = new Document({
+    sections: [
+      {
+        children: [
+          ...headerBlock(
+            config,
+            "Mẫu số 02 (Kèm theo Nghị định số 59/2023/NĐ-CP)"
+          ),
+          p("BIÊN BẢN KIỂM PHIẾU", {
+            align: AlignmentType.CENTER,
+            bold: true,
+            size: 30,
+            spacingBefore: 240,
+            spacingAfter: 40,
+          }),
+          p(`Về việc ${posTitle} - Nhiệm kỳ ${config.term}`, {
+            align: AlignmentType.CENTER,
+            bold: true,
+            size: 26,
+            spacingAfter: 180,
+          }),
+          p(
+            `Hôm nay, vào hồi ${config.electionTime || "..."} ngày ${
+              config.electionDate
+            }, tại ${config.location}, ${config.village}, ${config.commune}, ${
+              config.province
+            }.`
+          ),
+          p(
+            `Ban kiểm phiếu được cuộc họp cộng đồng dân cư bầu ra gồm các ông/bà có tên sau:`
+          ),
+          ...config.tallyMembers
+            .filter((m) => m.trim())
+            .map((m, i) =>
+              p(`   ${i + 1}. Ông/Bà: ${m}${i === 0 ? " - Trưởng ban" : " - Thành viên"}`)
+            ),
+          p(`Với sự chứng kiến của đại diện hộ gia đình trong thôn/tổ dân phố:`),
+          ...config.witnesses
+            .filter((w) => w.trim())
+            .map((w, i) => p(`   ${i + 1}. Ông/Bà: ${w} - Đại diện hộ gia đình`)),
+          p(`Đã tiến hành kiểm phiếu và lập biên bản với kết quả cụ thể như sau:`, {
+            spacingBefore: 120,
+          }),
+          p(
+            `1. Tổng số đại diện hộ gia đình trong toàn thôn: ${config.totalHouseholds} hộ.`
+          ),
+          p(
+            `2. Số đại diện hộ gia đình có mặt tham dự cuộc họp: ${config.attendingHouseholds} hộ (đạt ${attendancePct}%).`
+          ),
+          p(`3. Số phiếu phát ra: ${result.issuedBallots} phiếu.`),
+          p(`4. Số phiếu thu về: ${result.collectedBallots} phiếu.`),
+          p(`5. Số phiếu hợp lệ: ${result.validBallots} phiếu.`),
+          p(`6. Số phiếu không hợp lệ: ${result.invalidBallots} phiếu.`),
+          p(
+            `7. Kết quả kiểm phiếu cụ thể (${result.denominatorLabel}: ${result.denominator} hộ; ngưỡng trúng cử > 50%: từ ${result.requiredMinVotes} phiếu trở lên):`,
+            { bold: true, spacingBefore: 120, spacingAfter: 120 }
+          ),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  cell("STT", true, AlignmentType.CENTER),
+                  cell("Họ và tên ứng cử viên", true, AlignmentType.CENTER),
+                  cell("Năm sinh", true, AlignmentType.CENTER),
+                  cell("Số phiếu", true, AlignmentType.CENTER),
+                  cell("Tỷ lệ (%)", true, AlignmentType.CENTER),
+                  cell("Kết luận", true, AlignmentType.CENTER),
+                ],
+              }),
+              ...candidateRows,
+            ],
+          }),
+          p(
+            electedNames
+              ? `8. Kết luận: Người trúng cử gồm: ${electedNames}.`
+              : `8. Kết luận: Không có ứng cử viên nào đạt trên 50% theo quy định (${result.denominatorLabel}). Đề nghị báo cáo UBND cấp xã xem xét giải quyết theo quy định.`,
+            { bold: true, spacingBefore: 160 }
+          ),
+          p(
+            `Biên bản được lập thành 03 bản có giá trị pháp lý như nhau, đọc công khai trước cuộc họp cộng đồng dân cư và thông qua vào hồi ... giờ ... phút cùng ngày.`,
+            { italic: true, spacingBefore: 100, spacingAfter: 200 }
+          ),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("ĐẠI DIỆN HỘ GIA ĐÌNH CHỨNG KIẾN", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("TM. BAN KIỂM PHIẾU", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("TRƯỞNG BAN", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const fileSlug =
+    position === "truong_thon" ? "Mau-02-Bien-ban-kiem-phieu-Truong-thon" : "Mau-02-Bien-ban-kiem-phieu-BTTND";
+  saveAs(blob, `${fileSlug}.docx`);
+}
+
+export async function exportMau03Docx(
+  config: ElectionConfig,
+  truongThonResult: PositionResult | null,
+  bttndResult: PositionResult | null
+) {
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  };
+
+  const ttElected = truongThonResult?.candidateResults
+    .filter((c) => c.isElected)
+    .map((c) => `${c.candidate.fullName} (${c.votes}/${truongThonResult.denominator} hộ, đạt ${c.percentage}%)`)
+    .join(", ");
+
+  const bttndElected = bttndResult?.candidateResults
+    .filter((c) => c.isElected)
+    .map((c) => `${c.candidate.fullName} (${c.votes}/${bttndResult.denominator} hộ dự họp, đạt ${c.percentage}%)`)
+    .join("; ");
+
+  const doc = new Document({
+    sections: [
+      {
+        children: [
+          ...headerBlock(
+            config,
+            "Mẫu số 03 (Kèm theo Nghị định số 59/2023/NĐ-CP)"
+          ),
+          p("BIÊN BẢN CUỘC HỌP CỦA CỘNG ĐỒNG DÂN CƯ", {
+            align: AlignmentType.CENTER,
+            bold: true,
+            size: 30,
+            spacingBefore: 240,
+            spacingAfter: 40,
+          }),
+          p(
+            `Về việc bầu Trưởng thôn và thành viên Ban Thanh tra nhân dân - Nhiệm kỳ ${config.term}`,
+            {
+              align: AlignmentType.CENTER,
+              bold: true,
+              size: 26,
+              spacingAfter: 180,
+            }
+          ),
+          p(
+            `1. Thời gian, địa điểm: Vào hồi ${config.electionTime || "..."} ngày ${
+              config.electionDate
+            }, tại ${config.location}, ${config.village}, ${config.commune}, ${
+              config.province
+            }.`
+          ),
+          p(`2. Thành phần tham dự:`),
+          p(`   - Chủ trì cuộc họp (Tổ trưởng Tổ bầu cử): Ông/Bà ${config.headOfCommittee}.`),
+          p(`   - Thư ký cuộc họp: Ông/Bà ${config.secretary}.`),
+          p(
+            `   - Đại diện hộ gia đình: Có mặt ${config.attendingHouseholds}/${config.totalHouseholds} hộ (vắng ${Math.max(
+              0,
+              config.totalHouseholds - config.attendingHouseholds
+            )} hộ).`
+          ),
+          p(`3. Nội dung cuộc họp:`, { bold: true, spacingBefore: 100 }),
+          p(
+            `   - Tổ bầu cử công bố các quyết định về tổ chức bầu cử, phổ biến tiêu chuẩn Trưởng thôn (theo Nghị định 185/2026/NĐ-CP) và tiêu chuẩn thành viên Ban Thanh tra nhân dân (theo Luật Thực hiện dân chủ ở cơ sở).`
+          ),
+          p(
+            `   - Hội nghị thảo luận, thống nhất danh sách ứng cử viên và hình thức bầu cử.`
+          ),
+          p(
+            `   - Hội nghị bầu Ban kiểm phiếu (${config.tallyMembers
+              .filter((m) => m.trim())
+              .join(", ")}) và cử đại diện hộ gia đình chứng kiến kiểm phiếu (${config.witnesses
+              .filter((w) => w.trim())
+              .join(", ")}).`
+          ),
+          p(`4. Kết quả bầu cử:`, { bold: true, spacingBefore: 100 }),
+          ...(truongThonResult
+            ? [
+                p(
+                  `   - Bầu Trưởng thôn: ${
+                    ttElected
+                      ? `Ông/Bà ${ttElected} trúng cử.`
+                      : "Chưa có ứng cử viên đạt trên 50% tổng số đại diện hộ gia đình toàn thôn."
+                  }`
+                ),
+              ]
+            : []),
+          ...(bttndResult
+            ? [
+                p(
+                  `   - Bầu Thành viên Ban Thanh tra nhân dân (chỉ tiêu ${bttndResult.quota}): ${
+                    bttndElected
+                      ? `${bttndElected} trúng cử.`
+                      : "Chưa có ứng cử viên đạt trên 50% số đại diện hộ gia đình tham dự cuộc họp."
+                  }`
+                ),
+              ]
+            : []),
+          p(
+            `Cuộc họp kết thúc vào hồi ... giờ ... phút cùng ngày. Biên bản đã được đọc lại cho toàn thể hội nghị nghe và nhất trí thông qua.`,
+            { italic: true, spacingBefore: 120, spacingAfter: 200 }
+          ),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("THƯ KÝ CUỘC HỌP", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("NGƯỜI CHỦ TRÌ CUỘC HỌP", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  saveAs(blob, `Mau-03-Bien-ban-cuoc-hop-${config.village}.docx`);
+}

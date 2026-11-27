@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+:root {
+  --background: #F4F6F9;
+  --foreground: #0F2C59;
+  --navy-primary: #0F2C59;
+  --blue-admin: #1D4ED8;
+  --blue-ice: #E0ECFA;
+  --surface-gray: #F4F6F9;
+  --crimson-accent: #B91C1C;
+  --gold-accent: #CA8A04;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans), "Segoe UI", Roboto, Arial, sans-serif;
+  --font-serif: var(--font-serif), "Times New Roman", Georgia, serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  background-color: #F4F6F9;
+  color: #0F2C59;
+}
+
+/* Align numbers cleanly across KPIs and tables */
+table,
+input[type="number"],
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

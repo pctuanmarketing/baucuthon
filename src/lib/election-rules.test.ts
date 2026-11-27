@@ -1,0 +1,276 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkMeetingQuorum,
+  computePositionResult,
+  createDefaultElectionState,
+  evaluateElectionSchedule,
+  validatePersonnelConflict,
+  validateTallyNumbers,
+} from "./election-rules";
+import { BallotRecord } from "@/types/election";
+
+describe("checkMeetingQuorum", () => {
+  it("requires strictly more than 50% of total households", () => {
+    expect(checkMeetingQuorum(200, 100).isValid).toBe(false);
+    expect(checkMeetingQuorum(200, 101).isValid).toBe(true);
+    expect(checkMeetingQuorum(200, 101).requiredMin).toBe(101);
+  });
+
+  it("handles odd numbers correctly", () => {
+    expect(checkMeetingQuorum(201, 100).isValid).toBe(false);
+    expect(checkMeetingQuorum(201, 101).isValid).toBe(true);
+  });
+});
+
+describe("computePositionResult - Trưởng thôn (>50% tổng hộ toàn thôn)", () => {
+  it("marks candidate elected only if votes > 50% of totalHouseholds (not attendingHouseholds)", () => {
+    const state = createDefaultElectionState();
+    state.config.totalHouseholds = 200;
+    state.config.attendingHouseholds = 150;
+
+    // 100 votes out of 150 attending = 66.7% attending, BUT only 50% of 200 total -> NOT elected!
+    const resultTie = computePositionResult(
+      "truong_thon",
+      state.config,
+      [],
+      {
+        issuedBallots: 150,
+        collectedBallots: 150,
+        validBallots: 150,
+        invalidBallots: 0,
+        candidateVotes: { "tt-1": 100, "tt-2": 50 },
+      },
+      "manual"
+    );
+
+    expect(resultTie.requiredMinVotes).toBe(101);
+    expect(resultTie.electedCandidateIds).toEqual([]);
+    expect(resultTie.status).toBe("khong_bau_duoc");
+
+    // 101 votes -> elected!
+    const resultWin = computePositionResult(
+      "truong_thon",
+      state.config,
+      [],
+      {
+        issuedBallots: 150,
+        collectedBallots: 150,
+        validBallots: 150,
+        invalidBallots: 0,
+        candidateVotes: { "tt-1": 101, "tt-2": 49 },
+      },
+      "manual"
+    );
+
+    expect(resultWin.electedCandidateIds).toEqual(["tt-1"]);
+    expect(resultWin.status).toBe("dat_ket_qua");
+  });
+});
+
+describe("computePositionResult - Ban Thanh tra nhân dân (>50% hộ dự họp)", () => {
+  it("uses attendingHouseholds as denominator and selects top N above 50%", () => {
+    const state = createDefaultElectionState();
+    state.config.totalHouseholds = 300;
+    state.config.attendingHouseholds = 160;
+    state.config.positions.bttnd.quota = 1;
+
+    // 81 votes out of 160 attending (>50% attending, even though <50% of 300 total) -> elected!
+    const result = computePositionResult(
+      "bttnd",
+      state.config,
+      [],
+      {
+        issuedBallots: 160,
+        collectedBallots: 160,
+        validBallots: 155,
+        invalidBallots: 5,
+        candidateVotes: { "ttnd-1": 81, "ttnd-2": 74 },
+      },
+      "manual"
+    );
+
+    expect(result.requiredMinVotes).toBe(81);
+    expect(result.electedCandidateIds).toEqual(["ttnd-1"]);
+    expect(result.status).toBe("dat_ket_qua");
+  });
+
+  it("detects tie at cutoff when two candidates tie for the last slot", () => {
+    const state = createDefaultElectionState();
+    state.config.totalHouseholds = 200;
+    state.config.attendingHouseholds = 160;
+    state.config.positions.bttnd.quota = 1;
+
+    const result = computePositionResult(
+      "bttnd",
+      state.config,
+      [],
+      {
+        issuedBallots: 160,
+        collectedBallots: 160,
+        validBallots: 160,
+        invalidBallots: 0,
+        candidateVotes: { "ttnd-1": 90, "ttnd-2": 90 },
+      },
+      "manual"
+    );
+
+    expect(result.hasTieAtCutoff).toBe(true);
+    expect(result.status).toBe("bang_phieu");
+  });
+
+  it("computes accurately from individual ballot records", () => {
+    const state = createDefaultElectionState();
+    state.config.totalHouseholds = 10;
+    state.config.attendingHouseholds = 8;
+
+    const ballots: BallotRecord[] = [
+      { id: "1", index: 1, position: "bttnd", isValid: true, selectedCandidateIds: ["ttnd-1"], timestamp: 1 },
+      { id: "2", index: 2, position: "bttnd", isValid: true, selectedCandidateIds: ["ttnd-1"], timestamp: 2 },
+      { id: "3", index: 3, position: "bttnd", isValid: true, selectedCandidateIds: ["ttnd-1"], timestamp: 3 },
+      { id: "4", index: 4, position: "bttnd", isValid: true, selectedCandidateIds: ["ttnd-1"], timestamp: 4 },
+      { id: "5", index: 5, position: "bttnd", isValid: true, selectedCandidateIds: ["ttnd-1"], timestamp: 5 },
+      { id: "6", index: 6, position: "bttnd", isValid: false, invalidReason: "phieu_trang", selectedCandidateIds: [], timestamp: 6 },
+    ];
+
+    const result = computePositionResult(
+      "bttnd",
+      state.config,
+      ballots,
+      state.manualTally.bttnd,
+      "ballot"
+    );
+
+    expect(result.collectedBallots).toBe(6);
+    expect(result.validBallots).toBe(5);
+    expect(result.invalidBallots).toBe(1);
+    expect(result.electedCandidateIds).toEqual(["ttnd-1"]);
+  });
+
+  it("handles 1-candidate Đồng ý / Không đồng ý ballots accurately", () => {
+    const state = createDefaultElectionState();
+    state.config.totalHouseholds = 10;
+    state.config.attendingHouseholds = 10;
+    state.config.positions.truong_thon.candidates = [
+      state.config.positions.truong_thon.candidates[0],
+    ];
+
+    const ballots: BallotRecord[] = [
+      { id: "1", index: 1, position: "truong_thon", isValid: true, voteChoice: "dong_y", selectedCandidateIds: ["tt-1"], timestamp: 1 },
+      { id: "2", index: 2, position: "truong_thon", isValid: true, voteChoice: "dong_y", selectedCandidateIds: ["tt-1"], timestamp: 2 },
+      { id: "3", index: 3, position: "truong_thon", isValid: true, voteChoice: "khong_dong_y", selectedCandidateIds: [], timestamp: 3 },
+      { id: "4", index: 4, position: "truong_thon", isValid: false, invalidReason: "phieu_trang", selectedCandidateIds: [], timestamp: 4 },
+    ];
+
+    const result = computePositionResult(
+      "truong_thon",
+      state.config,
+      ballots,
+      state.manualTally.truong_thon,
+      "ballot"
+    );
+
+    expect(result.collectedBallots).toBe(4);
+    expect(result.validBallots).toBe(3);
+    expect(result.invalidBallots).toBe(1);
+    expect(result.candidateResults[0].votes).toBe(2);
+    expect(result.electedCandidateIds).toEqual([]);
+  });
+
+  it("syncs issuedBallots with checked-in eligible households and flags overflow", () => {
+    const state = createDefaultElectionState();
+    // 12 checked-in out of 20 sample households; mark 1 checked-in ineligible for BTTND -> 11
+    state.households[0].eligibleBttnd = false;
+
+    const ballots: BallotRecord[] = Array.from({ length: 12 }, (_, idx) => ({
+      id: `b-${idx}`,
+      index: idx + 1,
+      position: "bttnd",
+      isValid: true,
+      selectedCandidateIds: ["ttnd-1"],
+      timestamp: idx + 1,
+    }));
+
+    const result = computePositionResult(
+      "bttnd",
+      state.config,
+      ballots,
+      state.manualTally.bttnd,
+      "ballot",
+      state.households
+    );
+
+    expect(result.votedHouseholdsCount).toBe(11);
+    expect(result.issuedBallots).toBe(11);
+    expect(result.collectedBallots).toBe(12);
+    expect(result.validationErrors.some((e) => e.includes("vượt quá số phiếu phát ra"))).toBe(true);
+  });
+});
+
+describe("evaluateElectionSchedule", () => {
+  it("allows practice outside the official election date even when window is enforced", () => {
+    const state = createDefaultElectionState();
+    state.config.electionDate = "2026-12-01";
+    state.config.disableVotingWindow = false;
+    state.config.allowTallyAnytime = false;
+
+    const evalRes = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T09:00:00")
+    );
+    expect(evalRes.isOfficialDay).toBe(false);
+    expect(evalRes.stage).toBe("practice_off_day");
+    expect(evalRes.canCheckIn).toBe(true);
+    expect(evalRes.canTally).toBe(true);
+  });
+
+  it("locks tally during voting hours and unlocks after closing on official day", () => {
+    const state = createDefaultElectionState();
+    state.config.electionDate = "2026-11-27";
+    state.config.electionTime = "08:00";
+    state.config.electionEndTime = "11:30";
+    state.config.disableVotingWindow = false;
+    state.config.allowTallyAnytime = false;
+
+    const during = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T09:30:00")
+    );
+    expect(during.stage).toBe("during_voting");
+    expect(during.canCheckIn).toBe(true);
+    expect(during.canTally).toBe(false);
+
+    const after = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T11:35:00")
+    );
+    expect(after.stage).toBe("after_closing");
+    expect(after.canCheckIn).toBe(false);
+    expect(after.canTally).toBe(true);
+  });
+});
+
+describe("validateTallyNumbers & validatePersonnelConflict", () => {
+  it("flags mismatched collected vs valid + invalid", () => {
+    const state = createDefaultElectionState();
+    const errors = validateTallyNumbers(
+      "truong_thon",
+      state.config,
+      {
+        issuedBallots: 180,
+        collectedBallots: 175,
+        validBallots: 170,
+        invalidBallots: 2,
+        candidateVotes: { "tt-1": 100 },
+      },
+      "manual"
+    );
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it("warns when a candidate is also in tallyMembers", () => {
+    const state = createDefaultElectionState();
+    state.config.tallyMembers.push("Nguyễn Văn An");
+    const warnings = validatePersonnelConflict(state.config);
+    expect(warnings.some((w) => w.includes("Nguyễn Văn An"))).toBe(true);
+  });
+});

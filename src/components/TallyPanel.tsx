@@ -1,0 +1,1458 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  ExternalLink,
+  Eye,
+  FileText,
+  Layers,
+  Lock,
+  MonitorPlay,
+  RotateCcw,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  Undo2,
+  Unlock,
+  Vote,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-react";
+import {
+  BallotRecord,
+  Candidate,
+  ElectionState,
+  INVALID_REASON_LABELS,
+  InvalidReason,
+  PositionType,
+  SystemUser,
+} from "@/types/election";
+import {
+  computePositionResult,
+  evaluateElectionSchedule,
+} from "@/lib/election-rules";
+import { canTallyPosition } from "@/lib/permissions";
+import { exportMau02Docx } from "@/lib/docx-export";
+
+interface TallyPanelProps {
+  state: ElectionState;
+  currentUser?: SystemUser;
+  onChange: (next: ElectionState) => void;
+}
+
+type TallySubTab = "fast_strike" | "batch";
+
+function parseStrikeExpression(
+  rawInput: string,
+  candidates: Candidate[],
+  quota: number
+) {
+  const raw = rawInput.trim().toLowerCase();
+  if (raw === "e" || raw === "0") {
+    return {
+      mode: "invalid_manual" as const,
+      struckNumbers: [] as number[],
+      electedCandidates: [] as Candidate[],
+      isValid: false,
+      reason: "khong_dung_mau" as InvalidReason,
+    };
+  }
+
+  const struckSet = new Set<number>();
+  for (const ch of raw) {
+    if (ch >= "1" && ch <= "9") {
+      const num = Number(ch);
+      if (num <= candidates.length) {
+        struckSet.add(num);
+      }
+    }
+  }
+
+  const electedCandidates = candidates.filter((_, idx) => !struckSet.has(idx + 1));
+
+  let isValid = true;
+  let reason: InvalidReason | undefined;
+
+  if (candidates.length === 0) {
+    isValid = false;
+    reason = "khac";
+  } else if (electedCandidates.length === 0) {
+    isValid = false;
+    reason = "gach_het";
+  } else if (electedCandidates.length > quota) {
+    isValid = false;
+    reason = "bau_qua_so_luong";
+  }
+
+  return {
+    mode: "strike" as const,
+    struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
+    electedCandidates,
+    isValid,
+    reason,
+  };
+}
+
+export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
+  const [activePosition, setActivePosition] = useState<PositionType>(
+    currentUser?.role === "EDITOR" && currentUser.scope === "bttnd"
+      ? "bttnd"
+      : "truong_thon"
+  );
+  const [subTab, setSubTab] = useState<TallySubTab>("fast_strike");
+  const [strikeInput, setStrikeInput] = useState("");
+  const [armedConfirm, setArmedConfirm] = useState(false);
+  const [invalidReason, setInvalidReason] =
+    useState<InvalidReason>("khong_dung_mau");
+  const [batchCount, setBatchCount] = useState(10);
+  const [batchStrikeInput, setBatchStrikeInput] = useState("");
+  const [batchSingleChoice, setBatchSingleChoice] = useState<
+    "dong_y" | "khong_dong_y" | "khong_hop_le"
+  >("dong_y");
+  const [showLogModal, setShowLogModal] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const { config } = state;
+  const posCfg = config.positions[activePosition];
+  const tallyMode = state.tallyMode[activePosition];
+  const ballots = state.ballots[activePosition];
+  const manualTally = state.manualTally[activePosition];
+
+  const schedule = evaluateElectionSchedule(config);
+  const canTallyCurrent = canTallyPosition(
+    currentUser,
+    activePosition,
+    config.systemLocked
+  );
+  const roleDeniedReason =
+    currentUser?.role === "VIEWER"
+      ? "Tài khoản quyền Chỉ xem (VIEWER) không được phép nhập kiểm phiếu."
+      : !canTallyCurrent && currentUser?.role === "EDITOR"
+      ? `Tài khoản của bạn được phân quyền kiểm phiếu mục ${
+          currentUser.scope === "truong_thon"
+            ? "Trưởng thôn"
+            : "Ban Thanh tra nhân dân"
+        }, không được nhập mục này.`
+      : null;
+
+  const isLocked = !schedule.canTally || !canTallyCurrent;
+
+  const result = computePositionResult(
+    activePosition,
+    config,
+    ballots,
+    manualTally,
+    tallyMode,
+    state.households
+  );
+
+  // Parse strike-out input using shared helper
+  const strikePreview = useMemo(
+    () => parseStrikeExpression(strikeInput, posCfg.candidates, result.quota),
+    [strikeInput, posCfg.candidates, result.quota]
+  );
+
+  const batchPreview = useMemo(
+    () =>
+      parseStrikeExpression(batchStrikeInput, posCfg.candidates, result.quota),
+    [batchStrikeInput, posCfg.candidates, result.quota]
+  );
+
+  const commitStrikeBallot = () => {
+    if (isLocked || ballots.length >= result.issuedBallots) return;
+
+    const nextBallot: BallotRecord = {
+      id: `${activePosition}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`,
+      index: ballots.length + 1,
+      position: activePosition,
+      isValid: strikePreview.isValid,
+      struckNumbers: strikePreview.struckNumbers,
+      invalidReason: strikePreview.isValid
+        ? undefined
+        : strikePreview.mode === "invalid_manual"
+        ? invalidReason
+        : strikePreview.reason,
+      selectedCandidateIds: strikePreview.isValid
+        ? strikePreview.electedCandidates.map((c) => c.id)
+        : [],
+      timestamp: Date.now(),
+    };
+
+    onChange({
+      ...state,
+      tallyMode: {
+        ...state.tallyMode,
+        [activePosition]: "ballot",
+      },
+      ballots: {
+        ...state.ballots,
+        [activePosition]: [...ballots, nextBallot],
+      },
+    });
+    setStrikeInput("");
+    setArmedConfirm(false);
+    inputRef.current?.focus();
+  };
+
+  const handleStrikeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (armedConfirm) {
+        commitStrikeBallot();
+      } else {
+        setArmedConfirm(true);
+      }
+    } else {
+      setArmedConfirm(false);
+    }
+  };
+
+  const toggleDigitInInput = (digit: number) => {
+    const s = String(digit);
+    setArmedConfirm(false);
+    setStrikeInput((prev) => {
+      const clean = prev.replace(/[^1-9]/g, "");
+      if (clean.includes(s)) {
+        return clean.replaceAll(s, "");
+      }
+      return clean + s;
+    });
+    inputRef.current?.focus();
+  };
+
+  const undoLastBallot = () => {
+    if (ballots.length === 0) return;
+    onChange({
+      ...state,
+      ballots: {
+        ...state.ballots,
+        [activePosition]: ballots.slice(0, -1),
+      },
+    });
+  };
+
+  const resetPositionTally = () => {
+    onChange({
+      ...state,
+      ballots: {
+        ...state.ballots,
+        [activePosition]: [],
+      },
+      manualTally: {
+        ...state.manualTally,
+        [activePosition]: {
+          ...manualTally,
+          collectedBallots: 0,
+          validBallots: 0,
+          invalidBallots: 0,
+          candidateVotes: {},
+        },
+      },
+    });
+    setStrikeInput("");
+    setArmedConfirm(false);
+  };
+
+  const deleteSpecificBallot = (id: string) => {
+    const next = ballots
+      .filter((b) => b.id !== id)
+      .map((b, i) => ({ ...b, index: i + 1 }));
+    onChange({
+      ...state,
+      ballots: {
+        ...state.ballots,
+        [activePosition]: next,
+      },
+    });
+  };
+
+  const updateManual = (patch: Partial<typeof manualTally>) => {
+    onChange({
+      ...state,
+      manualTally: {
+        ...state.manualTally,
+        [activePosition]: {
+          ...manualTally,
+          ...patch,
+        },
+      },
+    });
+  };
+
+  const syncIssued = config.syncIssuedWithVoters !== false;
+  const received = manualTally.receivedBallots ?? config.totalHouseholds;
+  const spoiled = manualTally.spoiledBallots ?? 0;
+  const issued = result.issuedBallots;
+  const remaining = Math.max(0, received - issued - spoiled);
+  const remainingToTally = Math.max(0, issued - ballots.length);
+  const isAtIssuedLimit = ballots.length >= issued;
+
+  const collectedPct =
+    issued > 0 ? Math.round((result.collectedBallots / issued) * 100) : 0;
+  const validPct =
+    result.collectedBallots > 0
+      ? Math.round((result.validBallots / result.collectedBallots) * 100)
+      : 0;
+  const invalidPct =
+    result.collectedBallots > 0
+      ? Math.round((result.invalidBallots / result.collectedBallots) * 100)
+      : 0;
+
+  const isSingleCandidate = posCfg.candidates.length === 1;
+  const singleCandidate = isSingleCandidate ? posCfg.candidates[0] : null;
+
+  const commitSingleChoice = (
+    choice: "dong_y" | "khong_dong_y" | "khong_hop_le"
+  ) => {
+    if (isLocked || !singleCandidate || isAtIssuedLimit) return;
+    const isValid = choice !== "khong_hop_le";
+    const nextBallot: BallotRecord = {
+      id: `${activePosition}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`,
+      index: ballots.length + 1,
+      position: activePosition,
+      isValid,
+      voteChoice: isValid ? choice : undefined,
+      invalidReason: isValid ? undefined : invalidReason,
+      selectedCandidateIds: choice === "dong_y" ? [singleCandidate.id] : [],
+      timestamp: Date.now(),
+    };
+
+    onChange({
+      ...state,
+      tallyMode: {
+        ...state.tallyMode,
+        [activePosition]: "ballot",
+      },
+      ballots: {
+        ...state.ballots,
+        [activePosition]: [...ballots, nextBallot],
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (subTab !== "fast_strike" || !isSingleCandidate || isLocked) return;
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === "1" || k === "y") {
+        e.preventDefault();
+        commitSingleChoice("dong_y");
+      } else if (k === "2" || k === "n") {
+        e.preventDefault();
+        commitSingleChoice("khong_dong_y");
+      } else if (k === "0" || k === "e") {
+        e.preventDefault();
+        commitSingleChoice("khong_hop_le");
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        undoLastBallot();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  });
+
+  const singleAgreeCount = ballots.filter(
+    (b) => b.isValid && b.selectedCandidateIds.length > 0
+  ).length;
+  const singleDisagreeCount = ballots.filter(
+    (b) => b.isValid && b.selectedCandidateIds.length === 0
+  ).length;
+
+  const commitBatchBallots = () => {
+    if (isLocked || batchCount <= 0 || batchCount > remainingToTally) return;
+    const now = Date.now();
+    const startIdx = ballots.length;
+    const generated: BallotRecord[] = [];
+
+    for (let i = 0; i < batchCount; i++) {
+      if (isSingleCandidate && singleCandidate) {
+        const isValid = batchSingleChoice !== "khong_hop_le";
+        generated.push({
+          id: `${activePosition}-b-${now}-${i}`,
+          index: startIdx + i + 1,
+          position: activePosition,
+          isValid,
+          voteChoice: isValid ? batchSingleChoice : undefined,
+          invalidReason: isValid ? undefined : invalidReason,
+          selectedCandidateIds:
+            batchSingleChoice === "dong_y" ? [singleCandidate.id] : [],
+          timestamp: now,
+        });
+      } else {
+        generated.push({
+          id: `${activePosition}-b-${now}-${i}`,
+          index: startIdx + i + 1,
+          position: activePosition,
+          isValid: batchPreview.isValid,
+          struckNumbers: batchPreview.struckNumbers,
+          invalidReason: batchPreview.isValid
+            ? undefined
+            : batchPreview.mode === "invalid_manual"
+            ? invalidReason
+            : batchPreview.reason,
+          selectedCandidateIds: batchPreview.isValid
+            ? batchPreview.electedCandidates.map((c) => c.id)
+            : [],
+          timestamp: now,
+        });
+      }
+    }
+
+    onChange({
+      ...state,
+      tallyMode: {
+        ...state.tallyMode,
+        [activePosition]: "ballot",
+      },
+      ballots: {
+        ...state.ballots,
+        [activePosition]: [...ballots, ...generated],
+      },
+    });
+    setBatchStrikeInput("");
+  };
+
+  const candidateMap = new Map(posCfg.candidates.map((c) => [c.id, c.fullName]));
+
+  return (
+    <div className="space-y-5">
+      {/* Top Dark Banner matching administrative Navy (#0F2C59) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#0F2C59] px-5 py-4 text-white shadow-md">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-[#fef08a] ring-1 ring-[#CA8A04]/50">
+            <Vote className="h-6 w-6" />
+          </div>
+          <div>
+            <h2 className="font-serif text-base font-bold uppercase tracking-wide">
+              {activePosition === "truong_thon"
+                ? "Kiểm phiếu bầu cử Trưởng thôn / Tổ trưởng TDP"
+                : "Kiểm phiếu bầu cử Ban Thanh tra nhân dân"}
+            </h2>
+            <p className="text-xs text-slate-400">
+              Nhập gạch tên ứng cử viên siêu tốc &amp; tự động tổng hợp kết quả 2
+              vị trí
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-900 p-1">
+          {(["truong_thon", "bttnd"] as PositionType[]).map((pos) => {
+            const active = activePosition === pos;
+            return (
+              <button
+                key={pos}
+                type="button"
+                onClick={() => {
+                  setActivePosition(pos);
+                  setStrikeInput("");
+                  setArmedConfirm(false);
+                }}
+                className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
+                  active
+                    ? "bg-blue-600 text-white shadow"
+                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                {pos === "truong_thon"
+                  ? "Trưởng thôn / Tổ trưởng TDP"
+                  : "Ban Thanh tra nhân dân"}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Validation Errors */}
+      {result.validationErrors.length > 0 && (
+        <div className="space-y-1 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800">
+          {result.validationErrors.map((err, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{err}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 2-Column Workspace */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Left Column (7 cols): Candidate Table + Lock/Input */}
+        <div className="space-y-4 lg:col-span-7">
+          {/* Candidate Live Tally Table */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="px-4 py-3 text-center">STT</th>
+                  <th className="px-4 py-3">Họ và tên ứng cử viên</th>
+                  <th className="px-4 py-3 text-center">Năm sinh</th>
+                  <th className="px-4 py-3 text-center">Số phiếu</th>
+                  <th className="px-4 py-3">Tỷ lệ %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {posCfg.candidates.map((cand, idx) => {
+                  const resItem = result.candidateResults.find(
+                    (r) => r.candidate.id === cand.id
+                  );
+                  const votes = resItem?.votes ?? 0;
+                  const pct = resItem?.percentage ?? 0;
+                  const isElected = resItem?.isElected ?? false;
+
+                  return (
+                    <tr key={cand.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-center font-mono text-xs text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-slate-900">
+                          {cand.fullName}
+                          {isElected && (
+                            <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              Trúng cử
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {cand.residence}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-center text-xs text-slate-600">
+                        {cand.birthYear}
+                      </td>
+                      <td className="px-4 py-3 text-center text-lg font-extrabold text-slate-900">
+                        {votes}
+                      </td>
+                      <td className="w-40 px-4 py-3">
+                        <div className="text-xs font-bold text-blue-700">
+                          {pct}%
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isElected ? "bg-emerald-500" : "bg-blue-600"
+                            }`}
+                            style={{ width: `${Math.min(100, pct)}%` }}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {posCfg.candidates.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="py-8 text-center text-xs text-slate-400"
+                    >
+                      Chưa có ứng cử viên. Hãy thêm ở mục Dữ liệu bầu cử.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Lock Banner when outside tally hours or restricted by role/scope */}
+          {isLocked && (
+            <div className="rounded-2xl bg-gradient-to-br from-[#6b0f1a] to-[#4a0410] p-5 text-white shadow-lg">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                  <Lock className="h-5 w-5 text-amber-300" />
+                </div>
+                <div className="space-y-2">
+                  <div className="text-sm font-extrabold uppercase tracking-wide">
+                    {roleDeniedReason
+                      ? "Phân quyền: Bạn không có quyền kiểm phiếu mục này"
+                      : "Chức năng kiểm phiếu đang tạm khóa — Chưa đến giờ kiểm phiếu"}
+                  </div>
+                  <span className="inline-block rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                    {roleDeniedReason ? "Phân cấp quyền hạn" : "Quy định bầu cử"}
+                  </span>
+                  <p className="text-xs text-rose-100">
+                    {roleDeniedReason ||
+                      schedule.tallyLockReason ||
+                      `Theo quy định, việc mở hòm phiếu và kiểm phiếu chỉ được tiến hành SAU KHI KẾT THÚC GIỜ BỎ PHIẾU (${
+                        config.electionEndTime || "11:30"
+                      }).`}
+                  </p>
+                  {!roleDeniedReason && (
+                    <>
+                      <div className="rounded-xl border border-white/15 bg-black/25 p-3 text-xs text-rose-100">
+                        <ul className="list-disc space-y-1 pl-4">
+                          <li>
+                            Hệ thống tạm khóa ô nhập phiếu để ngăn kiểm phiếu
+                            trước giờ quy định.
+                          </li>
+                          <li>
+                            Chuyển trạng thái sang{" "}
+                            <strong>Đang kiểm phiếu</strong> trên Dashboard hoặc
+                            bấm nút bên dưới để mở khóa ngay (khi chạy thử
+                            nghiệm / thực hành).
+                          </li>
+                        </ul>
+                      </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...state,
+                              config: { ...config, allowTallyAnytime: true },
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                        >
+                          <Unlock className="h-3.5 w-3.5" />
+                          MỞ KHÓA KIỂM PHIẾU MỌI LÚC
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...state,
+                              config: { ...config, phase: "dang_kiem_phieu" },
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
+                        >
+                          Chuyển sang giờ Kiểm phiếu
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3 Input Mode Sub-Tabs */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab("fast_strike");
+                  onChange({
+                    ...state,
+                    tallyMode: { ...state.tallyMode, [activePosition]: "ballot" },
+                  });
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                  subTab === "fast_strike"
+                    ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-sm"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5" />
+                {isSingleCandidate
+                  ? "Nhập Từng Phiếu (Đồng ý / Không đồng ý)"
+                  : "Nhập Từng Phiếu (Gạch tên nhanh)"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab("batch")}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                  subTab === "batch"
+                    ? "bg-amber-700 text-white shadow-sm"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Nhập Theo Lô Hàng Loạt
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLogModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+              >
+                <Eye className="h-3.5 w-3.5 text-sky-600" />
+                Xem danh sách phiếu ({ballots.length})
+              </button>
+            </div>
+
+            {/* Issued limit banner */}
+            {!isLocked && isAtIssuedLimit && (
+              <div
+                className={`mb-3 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                  ballots.length > issued
+                    ? "border-rose-200 bg-rose-50 text-rose-800"
+                    : issued === 0
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                }`}
+              >
+                {issued === 0
+                  ? "Chưa có hộ nào điểm danh bỏ phiếu (Số phiếu phát ra = 0). Vui lòng điểm danh hộ hoặc bỏ tích tự động để nhập số phiếu phát ra."
+                  : ballots.length === issued
+                  ? `✓ Đã kiểm đủ ${issued}/${issued} phiếu phát ra! Không thể nhập thêm vượt quá số phiếu phát ra.`
+                  : `⚠ Số phiếu đã nhập (${ballots.length}) đang vượt quá số phiếu phát ra (${issued}). Vui lòng bấm "Xóa phiếu cuối cùng" hoặc "Kiểm phiếu lại".`}
+              </div>
+            )}
+
+            {/* SubTab 1: Split 1-candidate (Agree/Disagree) vs Multi-candidate (Fast Strike-out) */}
+            {subTab === "fast_strike" && (
+              <div
+                className={
+                  isLocked || isAtIssuedLimit
+                    ? "pointer-events-none select-none opacity-45"
+                    : ""
+                }
+              >
+                {isSingleCandidate && singleCandidate ? (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/60 px-4 py-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                        <span>PHIẾU SỐ:</span>
+                        <span className="rounded-lg border border-sky-300 bg-white px-3 py-1 font-mono text-sm font-extrabold text-sky-700">
+                          #{ballots.length + 1}
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-slate-700">
+                        Chế độ 1 ứng cử viên:{" "}
+                        <strong className="uppercase text-slate-900">
+                          {singleCandidate.fullName}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => commitSingleChoice("dong_y")}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-emerald-500 bg-emerald-50 px-4 py-4 text-emerald-900 shadow-xs transition hover:bg-emerald-100"
+                      >
+                        <ThumbsUp className="h-6 w-6 text-emerald-600" />
+                        <span className="text-sm font-extrabold uppercase">
+                          Đồng ý (Tán thành)
+                        </span>
+                        <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          Phím tắt: 1 hoặc Y • Đã có: {singleAgreeCount}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => commitSingleChoice("khong_dong_y")}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-4 text-amber-950 shadow-xs transition hover:bg-amber-100"
+                      >
+                        <ThumbsDown className="h-6 w-6 text-amber-600" />
+                        <span className="text-sm font-extrabold uppercase">
+                          Không đồng ý
+                        </span>
+                        <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                          Phím tắt: 2 hoặc N • Đã có: {singleDisagreeCount}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => commitSingleChoice("khong_hop_le")}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-rose-300 bg-rose-50 px-4 py-4 text-rose-900 shadow-xs transition hover:bg-rose-100"
+                      >
+                        <XCircle className="h-6 w-6 text-rose-600" />
+                        <span className="text-sm font-extrabold uppercase">
+                          Không hợp lệ
+                        </span>
+                        <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                          Phím tắt: 0 hoặc E • Đã có: {result.invalidBallots}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                      <span>Lý do khi đánh dấu không hợp lệ:</span>
+                      <select
+                        value={invalidReason}
+                        onChange={(e) =>
+                          setInvalidReason(e.target.value as InvalidReason)
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                      >
+                        {Object.entries(INVALID_REASON_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                <div className="mb-3 flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                    <span>PHIẾU SỐ:</span>
+                    <span className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 font-mono text-sm font-extrabold text-sky-700">
+                      #{ballots.length + 1}
+                    </span>
+                  </div>
+
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    disabled={isLocked}
+                    value={strikeInput}
+                    onChange={(e) => {
+                      setStrikeInput(e.target.value);
+                      setArmedConfirm(false);
+                    }}
+                    onKeyDown={handleStrikeKeyDown}
+                    placeholder="Gõ số bị gạch..."
+                    className={`min-w-[180px] flex-1 rounded-xl border-2 px-4 py-2.5 font-mono text-base font-bold text-slate-900 focus:outline-none ${
+                      armedConfirm
+                        ? "border-emerald-500 bg-emerald-50/40"
+                        : "border-rose-200 bg-white focus:border-blue-500"
+                    }`}
+                  />
+
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={commitStrikeBallot}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-600"
+                  >
+                    <Check className="h-4 w-4" />
+                    {armedConfirm ? "Enter lần nữa để lưu!" : "Xác nhận"}
+                  </button>
+                </div>
+
+                {/* Clickable candidate strike-out chips */}
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {posCfg.candidates.map((c, idx) => {
+                    const num = idx + 1;
+                    const isStruck = strikePreview.struckNumbers.includes(num);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => toggleDigitInInput(num)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          isStruck
+                            ? "border-rose-300 bg-rose-50 text-rose-700 line-through"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        }`}
+                      >
+                        [{num}] {c.fullName}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Preview */}
+                <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs">
+                  {strikePreview.mode === "invalid_manual" ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-rose-700">
+                      <span className="font-bold">
+                        Phiếu không hợp lệ (đánh dấu bằng phím e / 0)
+                      </span>
+                      <select
+                        value={invalidReason}
+                        onChange={(e) =>
+                          setInvalidReason(e.target.value as InvalidReason)
+                        }
+                        className="rounded border border-rose-200 bg-white px-2 py-1 text-xs"
+                      >
+                        {Object.entries(INVALID_REASON_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : strikePreview.isValid ? (
+                    <span className="font-medium text-emerald-800">
+                      ✓ Hợp lệ — Bầu cho:{" "}
+                      <strong>
+                        {strikePreview.electedCandidates
+                          .map((c) => c.fullName)
+                          .join(", ")}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-rose-700">
+                      ✕ Không hợp lệ (
+                      {strikePreview.reason
+                        ? INVALID_REASON_LABELS[strikePreview.reason]
+                        : "Không hợp lệ"}
+                      )
+                    </span>
+                  )}
+                </div>
+
+                {/* Instructions matching screenshot */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600">
+                  <div>
+                    1. Nhập số{" "}
+                    <code className="rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-700">
+                      e
+                    </code>{" "}
+                    hoặc{" "}
+                    <code className="rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-700">
+                      0
+                    </code>{" "}
+                    cho những phiếu không hợp lệ.
+                  </div>
+                  <div className="mt-1">
+                    2. Nhập liên tiếp các số thứ tự bị gạch → bấm{" "}
+                    <kbd className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-700">
+                      Enter 2 lần
+                    </kbd>
+                    .{" "}
+                    <span className="italic text-slate-400">
+                      (Ví dụ: gõ{" "}
+                      <code className="rounded bg-amber-100 px-1 text-amber-800">
+                        134
+                      </code>{" "}
+                      là ứng cử viên số 1, 3, 4 bị gạch phiếu)
+                    </span>
+                  </div>
+                </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* SubTab 2: Batch Entry matching Hình 1 */}
+            {subTab === "batch" && (
+              <div
+                className={`rounded-2xl border border-amber-200 bg-amber-50/60 p-4 ${
+                  isLocked ? "pointer-events-none select-none opacity-45" : ""
+                }`}
+              >
+                <div className="mb-3 grid gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label className="mb-1.5 block text-[11px] font-extrabold uppercase text-slate-700">
+                      Số lượng phiếu trong lô này:
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={batchCount}
+                        onChange={(e) =>
+                          setBatchCount(
+                            Math.max(1, Math.min(500, Number(e.target.value) || 1))
+                          )
+                        }
+                        className="w-full rounded-xl border-2 border-amber-300 bg-white px-4 py-2.5 text-center font-mono text-lg font-extrabold text-slate-900 focus:border-amber-500 focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-slate-600">
+                        phiếu
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-7">
+                    {isSingleCandidate && singleCandidate ? (
+                      <div>
+                        <label className="mb-1.5 block text-[11px] font-extrabold uppercase text-slate-700">
+                          Kết quả chung cho lô phiếu ({singleCandidate.fullName}):
+                        </label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            {
+                              id: "dong_y" as const,
+                              label: "Đồng ý",
+                              cls: "border-emerald-500 bg-emerald-600 text-white",
+                            },
+                            {
+                              id: "khong_dong_y" as const,
+                              label: "Không đồng ý",
+                              cls: "border-amber-500 bg-amber-600 text-white",
+                            },
+                            {
+                              id: "khong_hop_le" as const,
+                              label: "Không hợp lệ",
+                              cls: "border-rose-500 bg-rose-600 text-white",
+                            },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setBatchSingleChoice(opt.id)}
+                              className={`rounded-xl border py-2.5 text-xs font-bold transition ${
+                                batchSingleChoice === opt.id
+                                  ? opt.cls
+                                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="mb-1.5 block text-[11px] font-extrabold uppercase text-slate-700">
+                          Số thứ tự ứng viên bị gạch tên:
+                        </label>
+                        <input
+                          type="text"
+                          value={batchStrikeInput}
+                          onChange={(e) => setBatchStrikeInput(e.target.value)}
+                          placeholder="VD: 2 4 (gạch số 2 và 4) hoặc 0 / e..."
+                          className="w-full rounded-xl border-2 border-rose-200 bg-white px-4 py-2.5 text-center font-mono text-base font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick quantity chips */}
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-600">
+                    Chọn nhanh số lượng:
+                  </span>
+                  {[5, 10, 25, 50, 100].map((qty) => (
+                    <button
+                      key={qty}
+                      type="button"
+                      onClick={() => setBatchCount(qty)}
+                      className={`rounded-lg border px-3 py-1 text-xs font-bold transition ${
+                        batchCount === qty
+                          ? "border-amber-700 bg-amber-700 text-white"
+                          : "border-amber-300 bg-white text-slate-700 hover:bg-amber-100"
+                      }`}
+                    >
+                      +{qty} phiếu
+                    </button>
+                  ))}
+                </div>
+
+                {/* Preview for multi-candidate batch */}
+                {!isSingleCandidate && (
+                  <div className="mb-3 rounded-xl border border-amber-200 bg-white px-3.5 py-2 text-xs">
+                    {batchPreview.mode === "invalid_manual" ? (
+                      <span className="font-bold text-rose-700">
+                        ✕ Lô {batchCount} phiếu sẽ được ghi nhận là Phiếu không hợp
+                        lệ.
+                      </span>
+                    ) : batchPreview.isValid ? (
+                      <span className="font-medium text-emerald-800">
+                        ✓ Hợp lệ — Lô {batchCount} phiếu bầu cho:{" "}
+                        <strong>
+                          {batchPreview.electedCandidates
+                            .map((c) => c.fullName)
+                            .join(", ")}
+                        </strong>
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-rose-700">
+                        ✕ Không hợp lệ (
+                        {batchPreview.reason
+                          ? INVALID_REASON_LABELS[batchPreview.reason]
+                          : "Không hợp lệ"}
+                        )
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={
+                    isLocked || isAtIssuedLimit || batchCount > remainingToTally
+                  }
+                  onClick={commitBatchBallots}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Layers className="h-4 w-4" />
+                  {batchCount > remainingToTally
+                    ? `Chỉ còn ${remainingToTally} phiếu chưa kiểm (trên ${issued} phát ra)`
+                    : `Xác nhận nạp lô ${batchCount} phiếu bầu vào hệ thống`}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column (5 cols): 3 Metric Cards + 2 Action Buttons */}
+        <div className="space-y-4 lg:col-span-5">
+          {/* Card 1: Base Stats */}
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <span>▸ Tổng số đại diện hộ:</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                  🔒 Tự động
+                </span>
+              </div>
+              <div className="w-28 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-center text-sm font-extrabold text-slate-800">
+                {result.denominator}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <span>▸ Số người ứng cử:</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                  🔒 Tự động
+                </span>
+              </div>
+              <div className="w-28 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-center text-sm font-extrabold text-slate-800">
+                {posCfg.candidates.length}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <span>▸ Số người được bầu:</span>
+                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+                  {activePosition === "truong_thon" ? "🔒 Cố định" : "👆 Nhập số"}
+                </span>
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={11}
+                disabled={activePosition === "truong_thon"}
+                value={result.quota}
+                onChange={(e) =>
+                  onChange({
+                    ...state,
+                    config: {
+                      ...config,
+                      positions: {
+                        ...config.positions,
+                        [activePosition]: {
+                          ...posCfg,
+                          quota: Math.max(1, Number(e.target.value) || 1),
+                        },
+                      },
+                    },
+                  })
+                }
+                className="w-28 rounded-xl border-2 border-sky-300 bg-white py-1.5 text-center text-sm font-extrabold text-slate-900 focus:outline-none disabled:border-slate-200 disabled:bg-slate-50"
+              />
+            </div>
+          </div>
+
+          {/* Card 2: Ballot Inventory */}
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                ▸ Số phiếu nhận vào:
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={received}
+                onChange={(e) =>
+                  updateManual({
+                    receivedBallots: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-28 rounded-xl border border-slate-200 bg-white py-1.5 text-center text-sm font-extrabold text-slate-800 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                ▸ Số phiếu đổi hỏng:
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={spoiled}
+                onChange={(e) =>
+                  updateManual({
+                    spoiledBallots: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-28 rounded-xl border border-rose-200 bg-rose-50/70 py-1.5 text-center text-sm font-extrabold text-rose-700 focus:border-rose-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                ▸ Số phiếu còn lại:
+              </span>
+              <div className="w-28 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-center text-sm font-extrabold text-slate-800">
+                {remaining}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Issued / Collected / Valid / Invalid */}
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-sky-50/70 px-3 py-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                <span>▸ Số hộ đã điểm danh bỏ phiếu:</span>
+              </div>
+              <span className="font-mono text-sm font-extrabold text-sky-800">
+                {result.votedHouseholdsCount} hộ
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-bold text-slate-700">
+                  ▸ Số phiếu phát ra:
+                </span>
+                <label className="mt-0.5 flex cursor-pointer items-center gap-1.5 text-[10px] font-medium text-slate-500">
+                  <input
+                    type="checkbox"
+                    checked={syncIssued}
+                    onChange={(e) =>
+                      onChange({
+                        ...state,
+                        config: {
+                          ...config,
+                          syncIssuedWithVoters: e.target.checked,
+                        },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                  />
+                  Tự động bằng số hộ đã điểm danh
+                </label>
+              </div>
+              <input
+                type="number"
+                min={0}
+                disabled={syncIssued}
+                value={issued}
+                onChange={(e) =>
+                  updateManual({
+                    issuedBallots: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-28 rounded-xl border border-slate-200 bg-white py-1.5 text-center text-sm font-extrabold text-slate-800 focus:border-blue-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-600"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700">
+                ▸ Số phiếu thu vào:
+              </span>
+              <div className="flex items-center gap-2">
+                <div
+                  className={`w-24 rounded-xl border py-1.5 text-center text-sm font-extrabold ${
+                    result.collectedBallots > issued
+                      ? "border-rose-300 bg-rose-50 text-rose-700"
+                      : "border-slate-200 bg-slate-50 text-slate-800"
+                  }`}
+                >
+                  {result.collectedBallots}
+                </div>
+                <span
+                  className={`w-10 text-right text-xs font-semibold ${
+                    result.collectedBallots > issued
+                      ? "text-rose-600"
+                      : "text-slate-500"
+                  }`}
+                >
+                  {collectedPct}%
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-700">
+                ▸ Số phiếu hợp lệ:
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="w-24 rounded-xl border border-emerald-200 bg-emerald-50 py-1.5 text-center text-sm font-extrabold text-emerald-700">
+                  {result.validBallots}
+                </div>
+                <span className="w-10 text-right text-xs font-semibold text-emerald-600">
+                  {validPct}%
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-rose-700">
+                ▸ Số phiếu không hợp lệ:
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="w-24 rounded-xl border border-rose-200 bg-rose-50 py-1.5 text-center text-sm font-extrabold text-rose-700">
+                  {result.invalidBallots}
+                </div>
+                <span className="w-10 text-right text-xs font-semibold text-rose-600">
+                  {invalidPct}%
+                </span>
+              </div>
+            </div>
+
+            {/* Reconciliation status between issued & collected */}
+            {result.collectedBallots > 0 && (
+              <div
+                className={`rounded-xl px-3 py-2 text-[11px] font-semibold ${
+                  result.collectedBallots === issued
+                    ? "bg-emerald-50 text-emerald-800"
+                    : result.collectedBallots < issued
+                    ? "bg-amber-50 text-amber-800"
+                    : "bg-rose-50 text-rose-800"
+                }`}
+              >
+                {result.collectedBallots === issued
+                  ? `✓ Thu vào khớp 100% số phiếu phát ra (${issued} phiếu).`
+                  : result.collectedBallots < issued
+                  ? `• Thu vào ít hơn phát ra ${
+                      issued - result.collectedBallots
+                    } phiếu (hộ nhận phiếu nhưng chưa/không bỏ vào hòm).`
+                  : `⚠ Cảnh báo: Thu vào nhiều hơn phát ra ${
+                      result.collectedBallots - issued
+                    } phiếu!`}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom 2 Action Buttons matching screenshot */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={resetPositionTally}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Kiểm phiếu lại
+            </button>
+            <button
+              type="button"
+              onClick={undoLastBallot}
+              disabled={ballots.length === 0}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 shadow-xs hover:bg-rose-100 disabled:opacity-45"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Xóa phiếu cuối cùng
+            </button>
+          </div>
+
+          {/* Export & Presenter shortcuts */}
+          <div className="grid grid-cols-2 gap-3">
+            <a
+              href="/present"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+            >
+              <MonitorPlay className="h-3.5 w-3.5" />
+              Trình chiếu
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <button
+              type="button"
+              onClick={() => exportMau02Docx(config, activePosition, result)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Xuất Mẫu 02 (.docx)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Ballot Audit Log Modal matching Hình 2 */}
+      {showLogModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-2 text-sm font-extrabold uppercase text-slate-900">
+                <FileText className="h-4 w-4 text-sky-600" />
+                <span>
+                  Nhật ký phiếu đã kiểm (
+                  {activePosition === "truong_thon"
+                    ? "Trưởng thôn"
+                    : "Ban Thanh tra nhân dân"}
+                  )
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLogModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto p-5">
+              {ballots.map((b) => {
+                const detailLabel = !b.isValid
+                  ? b.invalidReason
+                    ? INVALID_REASON_LABELS[b.invalidReason]
+                    : "Không hợp lệ"
+                  : b.struckNumbers && b.struckNumbers.length > 0
+                  ? `Gạch: ${b.struckNumbers.join("")}`
+                  : b.voteChoice === "dong_y"
+                  ? "Đồng ý (Tán thành)"
+                  : b.voteChoice === "khong_dong_y"
+                  ? "Không đồng ý"
+                  : `Bầu: ${b.selectedCandidateIds
+                      .map((id) => candidateMap.get(id) ?? id)
+                      .join(", ")}`;
+
+                return (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold text-sky-700">
+                        Phiếu #{b.index}:
+                      </span>
+                      <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-mono font-semibold text-slate-700">
+                        {detailLabel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-3 py-0.5 text-[11px] font-bold ${
+                          b.isValid
+                            ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border border-rose-200 bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        {b.isValid ? "Hợp lệ" : "Không hợp lệ"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => deleteSpecificBallot(b.id)}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        title="Xóa phiếu này"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {ballots.length === 0 && (
+                <div className="py-12 text-center text-xs text-slate-400">
+                  Chưa có lá phiếu nào được ghi nhận.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
