@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createSupabaseAdminClient,
-  createSupabaseServerClient,
-} from "@/lib/supabase/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { requireServerRole, writeAuditLog } from "@/lib/supabase/auth-guard";
 import { createDefaultElectionState } from "@/lib/election-rules";
 
 export async function GET() {
@@ -53,13 +51,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Thiếu SUPABASE_SERVICE_ROLE_KEY trên server." },
-      { status: 500 }
-    );
-  }
+  const guard = await requireServerRole(["SUPER_ADMIN"]);
+  if (!guard.ok) return guard.response;
+  const { admin, user } = guard;
 
   const body = (await req.json()) as {
     name?: string;
@@ -127,6 +121,15 @@ export async function POST(req: NextRequest) {
     { village_id: village.id, position: "truong_thon", tally_mode: "ballot" },
     { village_id: village.id, position: "bttnd", tally_mode: "ballot" },
   ]);
+
+  await writeAuditLog(admin, {
+    villageId: village.id,
+    userId: user.id,
+    userName: user.fullName,
+    action: "CREATE_VILLAGE",
+    targetId: village.id,
+    detail: { name, slug, code },
+  });
 
   return NextResponse.json({ village }, { status: 201 });
 }

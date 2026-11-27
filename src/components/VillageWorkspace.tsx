@@ -34,6 +34,7 @@ import {
   canAccessNav,
   canCheckInHouseholds,
 } from "@/lib/permissions";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   loadElectionState,
   loadVillageBySlug,
@@ -102,6 +103,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const [showQuickMenu, setShowQuickMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [clock, setClock] = useState("");
+  const [verifiedServerUser, setVerifiedServerUser] =
+    useState<SystemUser | null>(null);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
@@ -116,6 +119,33 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       }
       setVillage(found);
       setActiveVillageId(found.id);
+
+      if (isSupabaseConfigured()) {
+        try {
+          const res = await fetch("/api/auth/me", { cache: "no-store" });
+          const json = (await res.json()) as {
+            authenticated?: boolean;
+            user?: SystemUser | null;
+          };
+          if (
+            json.authenticated &&
+            json.user &&
+            json.user.villageId === found.id
+          ) {
+            setVerifiedServerUser(json.user);
+            window.localStorage.setItem(
+              `bau_cu_thon_user_${found.id}`,
+              json.user.id
+            );
+          } else {
+            setVerifiedServerUser(null);
+            window.localStorage.removeItem(`bau_cu_thon_user_${found.id}`);
+          }
+        } catch {
+          setVerifiedServerUser(null);
+        }
+      }
+
       const initialState = await loadElectionState(found.id);
       setState(initialState);
       unsub = subscribeElectionState((next) => {
@@ -221,9 +251,14 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
     typeof window !== "undefined"
       ? window.localStorage.getItem(`bau_cu_thon_user_${village.id}`)
       : null;
-  const resolvedUserId = localSessionUserId || state.config.activeUserId;
-  const loggedInUser =
-    activeUsers.find((u) => u.id === resolvedUserId) ?? null;
+  const resolvedUserId = isSupabaseConfigured()
+    ? verifiedServerUser?.id
+    : localSessionUserId || state.config.activeUserId;
+  const loggedInUser = isSupabaseConfigured()
+    ? verifiedServerUser ??
+      activeUsers.find((u) => u.id === resolvedUserId) ??
+      null
+    : activeUsers.find((u) => u.id === resolvedUserId) ?? null;
 
   if (!loggedInUser) {
     return (
@@ -233,7 +268,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
         villages={villages}
         activeVillageId={village.id}
         onUpdateState={handleUpdateState}
-        onLoginSuccess={() => setActiveNav("dashboard")}
+        onLoginSuccess={(user) => {
+          setVerifiedServerUser(user);
+          setActiveNav("dashboard");
+          void loadElectionState(village.id).then(setState);
+        }}
       />
     );
   }
@@ -664,6 +703,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                       <button
                         type="button"
                         onClick={() => {
+                          void fetch("/api/auth/logout", { method: "POST" });
+                          setVerifiedServerUser(null);
                           if (typeof window !== "undefined") {
                             window.localStorage.removeItem(
                               `bau_cu_thon_user_${village.id}`

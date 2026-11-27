@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createSupabaseAdminClient,
-  resolveVillageByIdOrSlug,
-} from "@/lib/supabase/server";
+import { resolveVillageByIdOrSlug } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { requireServerRole, writeAuditLog } from "@/lib/supabase/auth-guard";
 
 export async function PATCH(
   req: NextRequest,
@@ -14,13 +12,9 @@ export async function PATCH(
     return NextResponse.json({ ok: true, mode: "local" });
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Thiếu SUPABASE_SERVICE_ROLE_KEY trên server." },
-      { status: 500 }
-    );
-  }
+  const guard = await requireServerRole(["SUPER_ADMIN"]);
+  if (!guard.ok) return guard.response;
+  const { admin, user } = guard;
 
   const body = (await req.json()) as {
     name?: string;
@@ -55,6 +49,15 @@ export async function PATCH(
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
 
+  await writeAuditLog(admin, {
+    villageId: target.id,
+    userId: user.id,
+    userName: user.fullName,
+    action: "UPDATE_VILLAGE",
+    targetId: target.id,
+    detail: patch,
+  });
+
   return NextResponse.json({ village: data });
 }
 
@@ -67,18 +70,23 @@ export async function DELETE(
     return NextResponse.json({ ok: true, mode: "local" });
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Thiếu SUPABASE_SERVICE_ROLE_KEY trên server." },
-      { status: 500 }
-    );
-  }
+  const guard = await requireServerRole(["SUPER_ADMIN"]);
+  if (!guard.ok) return guard.response;
+  const { admin, user } = guard;
 
   const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
   if (!target) {
     return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
   }
+
+  await writeAuditLog(admin, {
+    villageId: null,
+    userId: user.id,
+    userName: user.fullName,
+    action: "DELETE_VILLAGE",
+    targetId: target.id,
+    detail: { name: target.name, slug: target.slug },
+  });
 
   const { error } = await admin.from("villages").delete().eq("id", target.id);
   if (error) {

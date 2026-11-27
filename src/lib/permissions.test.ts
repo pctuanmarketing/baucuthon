@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canAccessNav,
+  canAccessVillage,
   canChangePhase,
   canCheckInHouseholds,
   canEditElectionData,
@@ -9,11 +10,13 @@ import {
   canLockSystem,
   canManageHouseholds,
   canManageUsers,
+  canManageVillages,
   canResetOrRestore,
   canTallyPosition,
   canUnmaskCccd,
   canUnlockSystem,
   isProtectedAdminUser,
+  isSuperAdmin,
 } from "./permissions";
 import { SystemUser } from "@/types/election";
 
@@ -134,5 +137,27 @@ describe("RBAC permissions matrix", () => {
     expect(isProtectedAdminUser(managerUser, [adminUser, managerUser])).toBe(
       false
     );
+  });
+
+  it("isolates village access and restricts village management to SUPER_ADMIN", () => {
+    const superAdmin: SystemUser = {
+      id: "sa-1",
+      fullName: "PHẠM CÔNG TUÂN",
+      email: "pctuanit@gmail.com",
+      phone: "0916199945",
+      role: "SUPER_ADMIN",
+      scope: "all",
+      status: "active",
+    };
+    const villageAUser: SystemUser = { ...adminUser, villageId: "village-a" };
+
+    expect(isSuperAdmin(superAdmin)).toBe(true);
+    expect(canManageVillages(superAdmin)).toBe(true);
+    expect(canManageVillages(villageAUser)).toBe(false);
+
+    expect(canAccessVillage(superAdmin, "village-a")).toBe(true);
+    expect(canAccessVillage(superAdmin, "village-b")).toBe(true);
+    expect(canAccessVillage(villageAUser, "village-a")).toBe(true);
+    expect(canAccessVillage(villageAUser, "village-b")).toBe(false);
   });
 });

@@ -5,6 +5,11 @@ import {
   resolveVillageByIdOrSlug,
 } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  getAuthenticatedServerUser,
+  requireServerRole,
+  writeAuditLog,
+} from "@/lib/supabase/auth-guard";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import { ElectionState } from "@/types/election";
 
@@ -27,26 +32,43 @@ export async function GET(
     return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
   }
 
-  const [{ data: cfg }, { data: hh }, { data: bl }, { data: mt }, { data: profs }] =
-    await Promise.all([
-      admin
-        .from("election_configs")
-        .select("*")
-        .eq("village_id", village.id)
-        .maybeSingle(),
-      admin
-        .from("households")
-        .select("*")
-        .eq("village_id", village.id)
-        .order("stt", { ascending: true }),
-      admin
-        .from("ballots")
-        .select("*")
-        .eq("village_id", village.id)
-        .order("ballot_index", { ascending: true }),
-      admin.from("manual_tallies").select("*").eq("village_id", village.id),
-      admin.from("profiles").select("*").eq("village_id", village.id),
-    ]);
+  const { user } = await getAuthenticatedServerUser();
+  const isAuthorizedForFullPii = Boolean(
+    user && (user.role === "SUPER_ADMIN" || user.villageId === village.id)
+  );
+
+  const [
+    { data: cfg },
+    { data: hh },
+    { data: bl },
+    { data: mt },
+    { data: profs },
+  ] = await Promise.all([
+    admin
+      .from("election_configs")
+      .select("*")
+      .eq("village_id", village.id)
+      .maybeSingle(),
+    isAuthorizedForFullPii
+      ? admin
+          .from("households")
+          .select("*")
+          .eq("village_id", village.id)
+          .order("stt", { ascending: true })
+      : admin
+          .from("households")
+          .select("id, checked_in")
+          .eq("village_id", village.id),
+    admin
+      .from("ballots")
+      .select("*")
+      .eq("village_id", village.id)
+      .order("ballot_index", { ascending: true }),
+    admin.from("manual_tallies").select("*").eq("village_id", village.id),
+    isAuthorizedForFullPii
+      ? admin.from("profiles").select("*").eq("village_id", village.id)
+      : Promise.resolve({ data: [] }),
+  ]);
 
   const defaults = createDefaultElectionState();
   const ttManual = mt?.find((m) => m.position === "truong_thon");
@@ -88,38 +110,39 @@ export async function GET(
             positions: cfg.positions_json ?? defaults.config.positions,
           }
         : {}),
-      systemUsers:
-        profs && profs.length > 0
-          ? profs.map((p) => ({
-              id: p.id,
-              villageId: p.village_id,
-              fullName: p.full_name,
-              email: p.email,
-              phone: p.phone ?? "",
-              role: p.role,
-              scope: p.scope,
-              status: p.status === "pending" ? "pending" : "active",
-            }))
-          : defaults.config.systemUsers,
+      systemUsers: isAuthorizedForFullPii
+        ? (profs ?? []).map((p) => ({
+            id: p.id,
+            villageId: p.village_id,
+            fullName: p.full_name,
+            email: p.email,
+            phone: p.phone ?? "",
+            role: p.role,
+            scope: p.scope,
+            status: p.status === "pending" ? "pending" : "active",
+          }))
+        : [],
     },
-    households: (hh ?? []).map((h) => ({
-      id: h.id,
-      stt: h.stt,
-      code: h.code,
-      headName: h.head_name,
-      birthDate: h.birth_date ?? "",
-      gender: h.gender ?? "Nam",
-      cccd: h.cccd ?? "",
-      ethnicity: h.ethnicity ?? "Kinh",
-      group: h.group_name ?? "Tổ 1",
-      residence: h.residence ?? "",
-      eligibleTruongThon: h.eligible_truong_thon,
-      eligibleBttnd: h.eligible_bttnd,
-      checkedIn: h.checked_in,
-      checkedInAt: h.checked_in_at
-        ? new Date(h.checked_in_at).getTime()
-        : undefined,
-    })),
+    households: isAuthorizedForFullPii
+      ? householdList.map((h) => ({
+          id: h.id,
+          stt: h.stt,
+          code: h.code,
+          headName: h.head_name,
+          birthDate: h.birth_date ?? "",
+          gender: h.gender ?? "Nam",
+          cccd: h.cccd ?? "",
+          ethnicity: h.ethnicity ?? "Kinh",
+          group: h.group_name ?? "Tổ 1",
+          residence: h.residence ?? "",
+          eligibleTruongThon: h.eligible_truong_thon,
+          eligibleBttnd: h.eligible_bttnd,
+          checkedIn: h.checked_in,
+          checkedInAt: h.checked_in_at
+            ? new Date(h.checked_in_at).getTime()
+            : undefined,
+        }))
+      : [],
     tallyMode: {
       truong_thon: ttManual?.tally_mode ?? "ballot",
       bttnd: btManual?.tally_mode ?? "ballot",
@@ -191,40 +214,72 @@ export async function PUT(
     return NextResponse.json({ ok: true, mode: "local" });
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
+  const adminPre = createSupabaseAdminClient();
+  if (!adminPre) {
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 
-  const { data: village } = await resolveVillageByIdOrSlug(admin, villageId);
+  const { data: village } = await resolveVillageByIdOrSlug(adminPre, villageId);
   if (!village) {
     return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
   }
 
+  const guard = await requireServerRole(
+    ["ADMIN", "MANAGER", "EDITOR"],
+    village.id
+  );
+  if (!guard.ok) return guard.response;
+  const { admin, user } = guard;
+
   const state = (await req.json()) as ElectionState;
   const { config } = state;
 
-  await admin.from("election_configs").upsert({
-    village_id: village.id,
-    term: config.term,
-    election_date: config.electionDate,
-    election_time: config.electionTime,
-    election_end_time: config.electionEndTime,
-    location: config.location,
-    phase: config.phase,
-    system_locked: Boolean(config.systemLocked),
-    disable_voting_window: config.disableVotingWindow !== false,
-    allow_tally_anytime: Boolean(config.allowTallyAnytime),
-    sync_from_roster: config.syncFromRoster,
-    sync_issued_with_voters: config.syncIssuedWithVoters !== false,
-    total_households: config.totalHouseholds,
-    attending_households: config.attendingHouseholds,
-    committee_json: config.committeeMembers ?? [],
-    witness_json: config.witnessMembers ?? [],
-    positions_json: config.positions,
-  });
+  // Enforce systemLocked guard at server layer
+  const { data: existingCfg } = await admin
+    .from("election_configs")
+    .select("system_locked")
+    .eq("village_id", village.id)
+    .maybeSingle();
+
+  const isCurrentlyLocked = Boolean(existingCfg?.system_locked);
+  const isUnlocking = isCurrentlyLocked && config.systemLocked === false;
+  if (isCurrentlyLocked && (!isUnlocking || user.role !== "ADMIN")) {
+    return NextResponse.json(
+      { error: "Hệ thống đã khóa chốt dữ liệu. Chỉ ADMIN mới được mở khóa." },
+      { status: 403 }
+    );
+  }
+
+  const isAdminOrManager = user.role === "ADMIN" || user.role === "MANAGER";
+
+  if (isAdminOrManager) {
+    await admin.from("election_configs").upsert({
+      village_id: village.id,
+      term: config.term,
+      election_date: config.electionDate,
+      election_time: config.electionTime,
+      election_end_time: config.electionEndTime,
+      location: config.location,
+      phase: config.phase,
+      system_locked: Boolean(config.systemLocked),
+      disable_voting_window: config.disableVotingWindow !== false,
+      allow_tally_anytime: Boolean(config.allowTallyAnytime),
+      sync_from_roster: config.syncFromRoster,
+      sync_issued_with_voters: config.syncIssuedWithVoters !== false,
+      total_households: config.totalHouseholds,
+      attending_households: config.attendingHouseholds,
+      committee_json: config.committeeMembers ?? [],
+      witness_json: config.witnessMembers ?? [],
+      positions_json: config.positions,
+    });
+  }
 
   for (const pos of ["truong_thon", "bttnd"] as const) {
+    const canEditPos =
+      isAdminOrManager ||
+      (user.role === "EDITOR" && (user.scope === "all" || user.scope === pos));
+    if (!canEditPos) continue;
+
     const mt = state.manualTally[pos];
     await admin.from("manual_tallies").upsert(
       {
@@ -243,38 +298,66 @@ export async function PUT(
     );
   }
 
-  // Persist households list
+  // Persist households list (ADMIN/MANAGER full sync; EDITOR only check-in updates)
   if (Array.isArray(state.households)) {
-    await admin.from("households").delete().eq("village_id", village.id);
-    if (state.households.length > 0) {
-      const hhRows = state.households.map((h) => ({
-        ...(isUuid(h.id) ? { id: h.id } : {}),
-        village_id: village.id,
-        stt: h.stt,
-        code: h.code,
-        head_name: h.headName,
-        birth_date: h.birthDate || null,
-        gender: h.gender === "Nữ" ? "Nữ" : "Nam",
-        cccd: h.cccd || null,
-        ethnicity: h.ethnicity || "Kinh",
-        group_name: h.group || "Tổ 1",
-        residence: h.residence || null,
-        eligible_truong_thon: h.eligibleTruongThon !== false,
-        eligible_bttnd: h.eligibleBttnd !== false,
-        checked_in: Boolean(h.checkedIn),
-        checked_in_at: h.checkedInAt
-          ? new Date(h.checkedInAt).toISOString()
-          : null,
-      }));
-      await admin.from("households").insert(hhRows);
+    if (isAdminOrManager) {
+      await admin.from("households").delete().eq("village_id", village.id);
+      if (state.households.length > 0) {
+        const hhRows = state.households.map((h) => ({
+          ...(isUuid(h.id) ? { id: h.id } : {}),
+          village_id: village.id,
+          stt: h.stt,
+          code: h.code,
+          head_name: h.headName,
+          birth_date: h.birthDate || null,
+          gender: h.gender === "Nữ" ? "Nữ" : "Nam",
+          cccd: h.cccd || null,
+          ethnicity: h.ethnicity || "Kinh",
+          group_name: h.group || "Tổ 1",
+          residence: h.residence || null,
+          eligible_truong_thon: h.eligibleTruongThon !== false,
+          eligible_bttnd: h.eligibleBttnd !== false,
+          checked_in: Boolean(h.checkedIn),
+          checked_in_at: h.checkedInAt
+            ? new Date(h.checkedInAt).toISOString()
+            : null,
+        }));
+        await admin.from("households").insert(hhRows);
+      }
+    } else if (user.role === "EDITOR") {
+      for (const h of state.households) {
+        if (!isUuid(h.id)) continue;
+        await admin
+          .from("households")
+          .update({
+            checked_in: Boolean(h.checkedIn),
+            checked_in_at: h.checkedInAt
+              ? new Date(h.checkedInAt).toISOString()
+              : null,
+            checked_in_by: user.id,
+          })
+          .eq("id", h.id)
+          .eq("village_id", village.id);
+      }
     }
   }
 
-  // Persist ballots list
+  // Persist ballots scoped by role & scope
   if (state.ballots) {
-    await admin.from("ballots").delete().eq("village_id", village.id);
-    const ballotRows = (["truong_thon", "bttnd"] as const).flatMap((pos) =>
-      (state.ballots[pos] ?? []).map((b, idx) => ({
+    for (const pos of ["truong_thon", "bttnd"] as const) {
+      const canEditPos =
+        isAdminOrManager ||
+        (user.role === "EDITOR" &&
+          (user.scope === "all" || user.scope === pos));
+      if (!canEditPos) continue;
+
+      await admin
+        .from("ballots")
+        .delete()
+        .eq("village_id", village.id)
+        .eq("position", pos);
+
+      const ballotRows = (state.ballots[pos] ?? []).map((b, idx) => ({
         ...(isUuid(b.id) ? { id: b.id } : {}),
         village_id: village.id,
         position: pos,
@@ -284,15 +367,16 @@ export async function PUT(
         struck_numbers: b.struckNumbers ?? [],
         invalid_reason: b.invalidReason ?? null,
         selected_candidate_ids: b.selectedCandidateIds ?? [],
-      }))
-    );
-    if (ballotRows.length > 0) {
-      await admin.from("ballots").insert(ballotRows);
+        created_by: user.id,
+      }));
+      if (ballotRows.length > 0) {
+        await admin.from("ballots").insert(ballotRows);
+      }
     }
   }
 
-  // Persist profile role/scope/status updates made in SystemPanel
-  if (Array.isArray(config.systemUsers)) {
+  // Only ADMIN can update user roles/status/scope
+  if (user.role === "ADMIN" && Array.isArray(config.systemUsers)) {
     for (const u of config.systemUsers) {
       if (!isUuid(u.id)) continue;
       await admin
@@ -308,6 +392,19 @@ export async function PUT(
         .eq("village_id", village.id);
     }
   }
+
+  await writeAuditLog(admin, {
+    villageId: village.id,
+    userId: user.id,
+    userName: user.fullName,
+    action: "SYNC_ELECTION_STATE",
+    targetId: village.id,
+    detail: {
+      role: user.role,
+      phase: config.phase,
+      systemLocked: Boolean(config.systemLocked),
+    },
+  });
 
   return NextResponse.json({ ok: true, mode: "supabase" });
 }

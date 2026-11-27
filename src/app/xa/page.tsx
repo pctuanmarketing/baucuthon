@@ -35,6 +35,7 @@ import {
   checkMeetingQuorum,
   computePositionResult,
 } from "@/lib/election-rules";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createVillageTenant,
   deleteVillageTenant,
@@ -191,18 +192,48 @@ export default function CommunePortalPage() {
   };
 
   useEffect(() => {
-    const sess = loadCommuneSession();
-    if (sess && sess.email?.toLowerCase() === "xahoatien@hoatien.gov.vn") {
-      saveCommuneSession(null);
-      setCommuneUser(null);
+    async function verifySession() {
+      if (isSupabaseConfigured()) {
+        try {
+          const res = await fetch("/api/auth/me", { cache: "no-store" });
+          const json = (await res.json()) as {
+            authenticated?: boolean;
+            user?: SystemUser | null;
+          };
+          if (json.authenticated && json.user?.role === "SUPER_ADMIN") {
+            saveCommuneSession(json.user);
+            setCommuneUser(json.user);
+            setAuthChecked(true);
+            void refreshAll();
+            return;
+          }
+          saveCommuneSession(null);
+          setCommuneUser(null);
+          setAuthChecked(true);
+          return;
+        } catch {
+          saveCommuneSession(null);
+          setCommuneUser(null);
+          setAuthChecked(true);
+          return;
+        }
+      }
+
+      const sess = loadCommuneSession();
+      if (sess && sess.email?.toLowerCase() === "xahoatien@hoatien.gov.vn") {
+        saveCommuneSession(null);
+        setCommuneUser(null);
+        setAuthChecked(true);
+        return;
+      }
+      setCommuneUser(sess);
       setAuthChecked(true);
-      return;
+      if (sess && sess.role === "SUPER_ADMIN") {
+        void refreshAll();
+      }
     }
-    setCommuneUser(sess);
-    setAuthChecked(true);
-    if (sess && sess.role === "SUPER_ADMIN") {
-      void refreshAll();
-    }
+
+    void verifySession();
   }, []);
 
   if (!authChecked) {
@@ -554,6 +585,7 @@ export default function CommunePortalPage() {
             <button
               type="button"
               onClick={() => {
+                void fetch("/api/auth/logout", { method: "POST" });
                 saveCommuneSession(null);
                 router.push("/");
               }}

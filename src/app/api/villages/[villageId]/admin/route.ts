@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createSupabaseAdminClient,
-  resolveVillageByIdOrSlug,
-} from "@/lib/supabase/server";
+import { resolveVillageByIdOrSlug } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { requireServerRole, writeAuditLog } from "@/lib/supabase/auth-guard";
 
 export async function GET(
   _req: NextRequest,
@@ -14,10 +12,9 @@ export async function GET(
     return NextResponse.json({ mode: "local", admins: [] });
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
-    return NextResponse.json({ mode: "local", admins: [] });
-  }
+  const guard = await requireServerRole(["SUPER_ADMIN"]);
+  if (!guard.ok) return guard.response;
+  const { admin } = guard;
 
   const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
   if (!target) {
@@ -58,13 +55,9 @@ export async function POST(
     return NextResponse.json({ ok: true, mode: "local" });
   }
 
-  const admin = createSupabaseAdminClient();
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Thiếu SUPABASE_SERVICE_ROLE_KEY trên server." },
-      { status: 500 }
-    );
-  }
+  const guard = await requireServerRole(["SUPER_ADMIN"]);
+  if (!guard.ok) return guard.response;
+  const { admin, user } = guard;
 
   const body = (await req.json()) as {
     fullName?: string;
@@ -150,6 +143,15 @@ export async function POST(
   if (profErr) {
     return NextResponse.json({ error: profErr.message }, { status: 400 });
   }
+
+  await writeAuditLog(admin, {
+    villageId: target.id,
+    userId: user.id,
+    userName: user.fullName,
+    action: "PROVISION_VILLAGE_ADMIN",
+    targetId: prof.id,
+    detail: { email: prof.email, fullName: prof.full_name },
+  });
 
   return NextResponse.json(
     {
