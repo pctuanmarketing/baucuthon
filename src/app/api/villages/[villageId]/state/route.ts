@@ -1,0 +1,230 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createDefaultElectionState } from "@/lib/election-rules";
+import { ElectionState } from "@/types/election";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ villageId: string }> }
+) {
+  const { villageId } = await context.params;
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ mode: "local", state: null });
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ mode: "local", state: null });
+  }
+
+  const [{ data: village }, { data: cfg }, { data: hh }, { data: bl }, { data: mt }, { data: profs }] =
+    await Promise.all([
+      admin.from("villages").select("*").eq("id", villageId).maybeSingle(),
+      admin
+        .from("election_configs")
+        .select("*")
+        .eq("village_id", villageId)
+        .maybeSingle(),
+      admin
+        .from("households")
+        .select("*")
+        .eq("village_id", villageId)
+        .order("stt", { ascending: true }),
+      admin
+        .from("ballots")
+        .select("*")
+        .eq("village_id", villageId)
+        .order("ballot_index", { ascending: true }),
+      admin.from("manual_tallies").select("*").eq("village_id", villageId),
+      admin.from("profiles").select("*").eq("village_id", villageId),
+    ]);
+
+  if (!village) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
+  const defaults = createDefaultElectionState();
+  const ttManual = mt?.find((m) => m.position === "truong_thon");
+  const btManual = mt?.find((m) => m.position === "bttnd");
+
+  const state: ElectionState = {
+    ...defaults,
+    id: village.id,
+    config: {
+      ...defaults.config,
+      province: village.province,
+      commune: village.commune,
+      village: village.name,
+      ...(cfg
+        ? {
+            term: cfg.term,
+            electionDate: cfg.election_date,
+            electionTime: cfg.election_time,
+            electionEndTime: cfg.election_end_time,
+            location: cfg.location || `Nhà văn hóa ${village.name}`,
+            phase: cfg.phase,
+            systemLocked: cfg.system_locked,
+            disableVotingWindow: cfg.disable_voting_window,
+            allowTallyAnytime: cfg.allow_tally_anytime,
+            syncFromRoster: cfg.sync_from_roster,
+            syncIssuedWithVoters: cfg.sync_issued_with_voters,
+            totalHouseholds: cfg.total_households,
+            attendingHouseholds: cfg.attending_households,
+            committeeMembers: cfg.committee_json ?? [],
+            witnessMembers: cfg.witness_json ?? [],
+            positions: cfg.positions_json ?? defaults.config.positions,
+          }
+        : {}),
+      systemUsers:
+        profs && profs.length > 0
+          ? profs.map((p) => ({
+              id: p.id,
+              villageId: p.village_id,
+              fullName: p.full_name,
+              email: p.email,
+              phone: p.phone ?? "",
+              role: p.role,
+              scope: p.scope,
+              status: p.status === "pending" ? "pending" : "active",
+            }))
+          : defaults.config.systemUsers,
+    },
+    households: (hh ?? []).map((h) => ({
+      id: h.id,
+      stt: h.stt,
+      code: h.code,
+      headName: h.head_name,
+      birthDate: h.birth_date ?? "",
+      gender: h.gender ?? "Nam",
+      cccd: h.cccd ?? "",
+      ethnicity: h.ethnicity ?? "Kinh",
+      group: h.group_name ?? "Tổ 1",
+      residence: h.residence ?? "",
+      eligibleTruongThon: h.eligible_truong_thon,
+      eligibleBttnd: h.eligible_bttnd,
+      checkedIn: h.checked_in,
+      checkedInAt: h.checked_in_at
+        ? new Date(h.checked_in_at).getTime()
+        : undefined,
+    })),
+    tallyMode: {
+      truong_thon: ttManual?.tally_mode ?? "ballot",
+      bttnd: btManual?.tally_mode ?? "ballot",
+    },
+    ballots: {
+      truong_thon: (bl ?? [])
+        .filter((b) => b.position === "truong_thon")
+        .map((b) => ({
+          id: b.id,
+          index: b.ballot_index,
+          position: "truong_thon",
+          isValid: b.is_valid,
+          voteChoice: b.vote_choice ?? undefined,
+          struckNumbers: b.struck_numbers ?? [],
+          invalidReason: b.invalid_reason ?? undefined,
+          selectedCandidateIds: b.selected_candidate_ids ?? [],
+          timestamp: new Date(b.created_at).getTime(),
+        })),
+      bttnd: (bl ?? [])
+        .filter((b) => b.position === "bttnd")
+        .map((b) => ({
+          id: b.id,
+          index: b.ballot_index,
+          position: "bttnd",
+          isValid: b.is_valid,
+          voteChoice: b.vote_choice ?? undefined,
+          struckNumbers: b.struck_numbers ?? [],
+          invalidReason: b.invalid_reason ?? undefined,
+          selectedCandidateIds: b.selected_candidate_ids ?? [],
+          timestamp: new Date(b.created_at).getTime(),
+        })),
+    },
+    manualTally: {
+      truong_thon: ttManual
+        ? {
+            receivedBallots: ttManual.received_ballots,
+            spoiledBallots: ttManual.spoiled_ballots,
+            issuedBallots: ttManual.issued_ballots,
+            collectedBallots: ttManual.collected_ballots,
+            validBallots: ttManual.valid_ballots,
+            invalidBallots: ttManual.invalid_ballots,
+            candidateVotes: ttManual.candidate_votes ?? {},
+          }
+        : defaults.manualTally.truong_thon,
+      bttnd: btManual
+        ? {
+            receivedBallots: btManual.received_ballots,
+            spoiledBallots: btManual.spoiled_ballots,
+            issuedBallots: btManual.issued_ballots,
+            collectedBallots: btManual.collected_ballots,
+            validBallots: btManual.valid_ballots,
+            invalidBallots: btManual.invalid_ballots,
+            candidateVotes: btManual.candidate_votes ?? {},
+          }
+        : defaults.manualTally.bttnd,
+    },
+    updatedAt: Date.now(),
+  };
+
+  return NextResponse.json({ mode: "supabase", state });
+}
+
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ villageId: string }> }
+) {
+  const { villageId } = await context.params;
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ ok: true, mode: "local" });
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ ok: false }, { status: 500 });
+  }
+
+  const state = (await req.json()) as ElectionState;
+  const { config } = state;
+
+  await admin.from("election_configs").upsert({
+    village_id: villageId,
+    term: config.term,
+    election_date: config.electionDate,
+    election_time: config.electionTime,
+    election_end_time: config.electionEndTime,
+    location: config.location,
+    phase: config.phase,
+    system_locked: Boolean(config.systemLocked),
+    disable_voting_window: config.disableVotingWindow !== false,
+    allow_tally_anytime: Boolean(config.allowTallyAnytime),
+    sync_from_roster: config.syncFromRoster,
+    sync_issued_with_voters: config.syncIssuedWithVoters !== false,
+    total_households: config.totalHouseholds,
+    attending_households: config.attendingHouseholds,
+    committee_json: config.committeeMembers ?? [],
+    witness_json: config.witnessMembers ?? [],
+    positions_json: config.positions,
+  });
+
+  for (const pos of ["truong_thon", "bttnd"] as const) {
+    const mt = state.manualTally[pos];
+    await admin.from("manual_tallies").upsert(
+      {
+        village_id: villageId,
+        position: pos,
+        tally_mode: state.tallyMode[pos],
+        received_ballots: mt.receivedBallots ?? 0,
+        spoiled_ballots: mt.spoiledBallots ?? 0,
+        issued_ballots: mt.issuedBallots,
+        collected_ballots: mt.collectedBallots,
+        valid_ballots: mt.validBallots,
+        invalid_ballots: mt.invalidBallots,
+        candidate_votes: mt.candidateVotes,
+      },
+      { onConflict: "village_id,position" }
+    );
+  }
+
+  return NextResponse.json({ ok: true, mode: "supabase" });
+}

@@ -25,7 +25,7 @@ import {
   Vote,
   X,
 } from "lucide-react";
-import { ElectionState, SystemUser } from "@/types/election";
+import { ElectionState, SystemUser, VillageTenant } from "@/types/election";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import {
   AppNavKey,
@@ -33,7 +33,14 @@ import {
   canAccessNav,
   canCheckInHouseholds,
 } from "@/lib/permissions";
-import { loadElectionState, saveElectionState } from "@/lib/storage";
+import {
+  getActiveVillageId,
+  loadElectionState,
+  loadVillagesRegistry,
+  saveElectionState,
+  setActiveVillageId,
+  subscribeElectionState,
+} from "@/lib/storage";
 import { DashboardPanel } from "@/components/DashboardPanel";
 import { SetupPanel } from "@/components/SetupPanel";
 import { HouseholdsPanel } from "@/components/HouseholdsPanel";
@@ -91,7 +98,9 @@ const NAV_TITLES: Record<NavKey, { title: string; subtitle: string }> = {
 
 export default function HomePage() {
   const [state, setState] = useState<ElectionState | null>(null);
-  const [activeNav, setActiveNav] = useState<NavKey>("dashboard");
+  const [villages, setVillages] = useState<VillageTenant[]>([]);
+  const [activeVillageId, setVillageIdState] = useState<string>("an-trach");
+  const [activeNav, setActiveNav] = useState<AppNavKey>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [globalSearch, setGlobalSearch] = useState("");
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -101,8 +110,21 @@ export default function HomePage() {
   const [clock, setClock] = useState("");
 
   useEffect(() => {
-    loadElectionState().then(setState);
+    const initialVillage = getActiveVillageId();
+    setVillageIdState(initialVillage);
+    void loadVillagesRegistry().then(setVillages);
+    void loadElectionState(initialVillage).then(setState);
+    const unsub = subscribeElectionState((next) => {
+      setState(next);
+    }, initialVillage);
+    return unsub;
   }, []);
+
+  const handleSelectVillage = (villageId: string) => {
+    setActiveVillageId(villageId);
+    setVillageIdState(villageId);
+    void loadElectionState(villageId).then(setState);
+  };
 
   useEffect(() => {
     const updateClock = () => {
@@ -120,7 +142,7 @@ export default function HomePage() {
 
   const handleUpdateState = (next: ElectionState) => {
     setState(next);
-    void saveElectionState(next);
+    void saveElectionState(next, activeVillageId);
   };
 
   const handleReset = () => {
@@ -176,6 +198,9 @@ export default function HomePage() {
     return (
       <LandingGate
         state={state}
+        villages={villages}
+        activeVillageId={activeVillageId}
+        onSelectVillage={handleSelectVillage}
         onUpdateState={handleUpdateState}
         onLoginSuccess={() => setActiveNav("dashboard")}
       />
@@ -273,7 +298,7 @@ export default function HomePage() {
                 </button>
               )}
               <a
-                href="/present"
+                href={`/present?village=${encodeURIComponent(activeVillageId)}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => setShowQuickMenu(false)}
@@ -493,7 +518,7 @@ export default function HomePage() {
             </button>
 
             <a
-              href="/present"
+              href={`/present?village=${encodeURIComponent(activeVillageId)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#CA8A04] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700"
@@ -574,6 +599,14 @@ export default function HomePage() {
                       <User className="h-4 w-4 text-slate-500" />
                       Hồ sơ cá nhân
                     </button>
+
+                    <a
+                      href="/xa"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#1D4ED8] hover:bg-slate-50"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      Cổng điều hành Cấp Xã (/xa)
+                    </a>
 
                     <a
                       href="/gioi-thieu"

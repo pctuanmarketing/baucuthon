@@ -12,10 +12,12 @@ export default function PresentPage() {
   const [nowStr, setNowStr] = useState("");
 
   useEffect(() => {
-    loadElectionState().then(setState);
+    const params = new URLSearchParams(window.location.search);
+    const villageParam = params.get("village") || undefined;
+    loadElectionState(villageParam).then(setState);
     const unsub = subscribeElectionState((next) => {
       setState(next);
-    });
+    }, villageParam);
     return unsub;
   }, []);
 

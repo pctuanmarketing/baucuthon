@@ -15,10 +15,19 @@ import {
   Users,
   Vote,
 } from "lucide-react";
-import { ElectionState, SystemUser, UserRole, UserScope } from "@/types/election";
+import {
+  ElectionState,
+  SystemUser,
+  UserRole,
+  UserScope,
+  VillageTenant,
+} from "@/types/election";
 
 interface LandingGateProps {
   state: ElectionState;
+  villages?: VillageTenant[];
+  activeVillageId?: string;
+  onSelectVillage?: (villageId: string) => void;
   onUpdateState: (next: ElectionState) => void;
   onLoginSuccess?: () => void;
   isAlreadyLoggedIn?: boolean;
@@ -26,6 +35,9 @@ interface LandingGateProps {
 
 export function LandingGate({
   state,
+  villages = [],
+  activeVillageId,
+  onSelectVillage,
   onUpdateState,
   onLoginSuccess,
   isAlreadyLoggedIn = false,
@@ -80,6 +92,7 @@ export function LandingGate({
 
     const newUser: SystemUser = {
       id: `u-${Date.now()}`,
+      villageId: activeVillageId || state.id,
       fullName: regName.trim().toUpperCase(),
       email: emailClean,
       phone: regPhone.trim(),
@@ -165,7 +178,16 @@ export function LandingGate({
 
           <div className="flex items-center gap-2.5">
             <Link
-              href="/present"
+              href="/xa"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-[#E0ECFA]/60 px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-[#E0ECFA]"
+            >
+              <ShieldCheck className="h-4 w-4 text-[#1D4ED8]" />
+              Cổng Cấp Xã
+            </Link>
+            <Link
+              href={`/present?village=${encodeURIComponent(
+                activeVillageId || "an-trach"
+              )}`}
               className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50 sm:inline-flex"
             >
               <MonitorPlay className="h-4 w-4 text-[#CA8A04]" />
@@ -240,6 +262,25 @@ export function LandingGate({
 
           {/* Right Auth Card */}
           <div className="rounded-2xl bg-white p-6 text-[#0F2C59] shadow-2xl lg:col-span-5">
+            {villages.length > 0 && onSelectVillage && (
+              <div className="mb-4 rounded-xl border border-[#1D4ED8]/20 bg-[#E0ECFA]/40 p-3">
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-[#0F2C59]">
+                  Đơn vị Thôn / Khu vực bầu cử
+                </label>
+                <select
+                  value={activeVillageId || villages[0]?.id}
+                  onChange={(e) => onSelectVillage(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] focus:border-[#1D4ED8] focus:outline-none"
+                >
+                  {villages.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.commune})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-[#F4F6F9] p-1">
               <button
                 type="button"
