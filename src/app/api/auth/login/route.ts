@@ -27,6 +27,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Thiếu cấu hình Supabase." }, { status: 500 });
   }
 
+  // Block & purge legacy sample account permanently
+  if (email === "xahoatien@hoatien.gov.vn") {
+    const { data: listData } = await admin.auth.admin.listUsers();
+    const legacyAuth = listData?.users?.find(
+      (u) => u.email?.toLowerCase() === "xahoatien@hoatien.gov.vn"
+    );
+    if (legacyAuth) {
+      await admin.from("profiles").delete().eq("id", legacyAuth.id);
+      await admin.auth.admin.deleteUser(legacyAuth.id);
+    }
+    return NextResponse.json(
+      { error: "Tài khoản mẫu cũ đã bị vô hiệu hóa." },
+      { status: 403 }
+    );
+  }
+
   // Bootstrap or ensure owner SUPER_ADMIN account on Supabase
   if (email === "pctuanit@gmail.com" && password === "BauCuThon2026") {
     const { data: existingOwner, error: countErr } = await admin

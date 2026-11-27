@@ -192,6 +192,12 @@ export default function CommunePortalPage() {
 
   useEffect(() => {
     const sess = loadCommuneSession();
+    if (sess && sess.email?.toLowerCase() === "xahoatien@hoatien.gov.vn") {
+      saveCommuneSession(null);
+      setCommuneUser(null);
+      setAuthChecked(true);
+      return;
+    }
     setCommuneUser(sess);
     setAuthChecked(true);
     if (sess && sess.role === "SUPER_ADMIN") {
