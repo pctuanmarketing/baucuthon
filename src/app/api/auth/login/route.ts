@@ -27,6 +27,45 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Thiếu cấu hình Supabase." }, { status: 500 });
   }
 
+  // Bootstrap initial SUPER_ADMIN once if database has no SUPER_ADMIN yet
+  if (email === "xahoatien@hoatien.gov.vn" && password === "123456") {
+    const { count } = await admin
+      .from("profiles")
+      .select("id", { count: "exact", head: true })
+      .eq("role", "SUPER_ADMIN");
+
+    if ((count ?? 0) === 0) {
+      const { data: listData } = await admin.auth.admin.listUsers();
+      const existingAuth = listData?.users?.find(
+        (u) => u.email?.toLowerCase() === email
+      );
+      let saId = existingAuth?.id;
+      if (!saId) {
+        const { data: created } = await admin.auth.admin.createUser({
+          email,
+          password,
+          email_confirm: true,
+        });
+        saId = created?.user?.id;
+      }
+      if (saId) {
+        await admin.from("profiles").upsert(
+          {
+            id: saId,
+            village_id: null,
+            full_name: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
+            email,
+            phone: "02363686868",
+            role: "SUPER_ADMIN",
+            scope: "all",
+            status: "active",
+          },
+          { onConflict: "id" }
+        );
+      }
+    }
+  }
+
   const { data: signInData, error: signInErr } =
     await supabase.auth.signInWithPassword({ email, password });
 
