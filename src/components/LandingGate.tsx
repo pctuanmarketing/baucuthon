@@ -417,30 +417,21 @@ export function LandingGate({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {mode === "village" && (
-              <Link
-                href="/"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50"
-              >
-                <Building2 className="h-4 w-4 text-[#1D4ED8]" />
-                Trang chủ Xã
-              </Link>
-            )}
             <Link
               href={`/present?village=${encodeURIComponent(
                 activeVillageId || state.id || "an-trach"
               )}`}
-              className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50 sm:inline-flex"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0F2C59] hover:bg-slate-50"
             >
               <MonitorPlay className="h-4 w-4 text-[#CA8A04]" />
               Trình chiếu công khai
             </Link>
-            {isAlreadyLoggedIn && (
+            {mode === "commune" && isAlreadyLoggedIn && (
               <Link
                 href={loggedInTargetHref}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-800"
               >
-                {mode === "commune" ? "Vào Cổng Cấp Xã" : "Vào bàn điều hành"}
+                Vào Cổng Cấp Xã
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             )}
@@ -469,24 +460,44 @@ export function LandingGate({
             </p>
 
             <div className="grid gap-3 pt-2 sm:grid-cols-2">
-              {[
-                {
-                  label: "Cấp Xã (SUPER_ADMIN)",
-                  desc: "Thêm/Sửa/Xóa thôn, cấp ADMIN thôn, tạo link riêng từng thôn & tổng hợp toàn Xã",
-                },
-                {
-                  label: "Quản trị Thôn (ADMIN)",
-                  desc: "Toàn quyền cấu hình thôn, duyệt tài khoản, mở khóa chốt & sao lưu",
-                },
-                {
-                  label: "Quản lý & Kiểm phiếu",
-                  desc: "Điều hành giai đoạn, Cử tri hộ, nhập phiếu siêu tốc theo từng mục bầu",
-                },
-                {
-                  label: "Giám sát (VIEWER)",
-                  desc: "Theo dõi tiến độ dự họp, bảng xếp hạng trúng cử & màn hình trình chiếu",
-                },
-              ].map((role) => (
+              {(mode === "commune"
+                ? [
+                    {
+                      label: "Cấp Xã (SUPER_ADMIN)",
+                      desc: "Thêm/Sửa/Xóa thôn, cấp ADMIN thôn, tạo link riêng từng thôn & tổng hợp toàn Xã",
+                    },
+                    {
+                      label: "Quản trị Thôn (ADMIN)",
+                      desc: "Toàn quyền cấu hình thôn, duyệt tài khoản, mở khóa chốt & sao lưu",
+                    },
+                    {
+                      label: "Quản lý & Kiểm phiếu",
+                      desc: "Điều hành giai đoạn, Cử tri hộ, nhập phiếu siêu tốc theo từng mục bầu",
+                    },
+                    {
+                      label: "Giám sát (VIEWER)",
+                      desc: "Theo dõi tiến độ dự họp, bảng xếp hạng trúng cử & màn hình trình chiếu",
+                    },
+                  ]
+                : [
+                    {
+                      label: "Quản trị Thôn (ADMIN)",
+                      desc: "Toàn quyền cấu hình thôn, duyệt tài khoản, mở khóa chốt & sao lưu",
+                    },
+                    {
+                      label: "Quản lý điều hành (MANAGER)",
+                      desc: "Điều hành giai đoạn, ứng cử viên, cử tri hộ, kiểm phiếu & xuất biên bản",
+                    },
+                    {
+                      label: "Kiểm phiếu viên (EDITOR)",
+                      desc: "Điểm danh hộ & nhập kiểm phiếu phân cấp theo từng mục bầu cử",
+                    },
+                    {
+                      label: "Giám sát (VIEWER)",
+                      desc: "Theo dõi tiến độ dự họp, bảng xếp hạng trúng cử & màn hình trình chiếu",
+                    },
+                  ]
+              ).map((role) => (
                 <div
                   key={role.label}
                   className="rounded-xl border border-white/15 bg-white/5 p-3.5"
@@ -648,9 +659,8 @@ export function LandingGate({
                     </>
                   ) : (
                     <div className="text-slate-600">
-                      Đăng nhập bằng tài khoản <strong>ADMIN Thôn</strong> do
-                      Cấp Xã cấp tại <code>/xa</code> hoặc tài khoản cán bộ đã
-                      được duyệt.
+                      Đăng nhập bằng tài khoản <strong>ADMIN Thôn</strong> hoặc
+                      tài khoản cán bộ Tổ bầu cử đã được duyệt.
                     </div>
                   )}
                 </div>

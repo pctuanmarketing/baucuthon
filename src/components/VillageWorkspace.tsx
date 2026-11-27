@@ -151,23 +151,9 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
             Không tìm thấy đơn vị Thôn &ldquo;{villageSlug}&rdquo;
           </h1>
           <p className="mt-2 text-xs text-slate-600">
-            Đường dẫn thôn có thể chưa được khởi tạo hoặc đã bị xóa bởi Quản trị
-            viên Cấp Xã.
+            Đường dẫn thôn không tồn tại hoặc chưa được khởi tạo. Vui lòng kiểm
+            tra lại đường dẫn được cấp cho Tổ bầu cử.
           </p>
-          <div className="mt-4 flex justify-center gap-2">
-            <Link
-              href="/"
-              className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
-            >
-              Về Trang chủ
-            </Link>
-            <Link
-              href="/xa"
-              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            >
-              Mở Cổng Cấp Xã
-            </Link>
-          </div>
         </div>
       </div>
     );
@@ -639,22 +625,6 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                       <User className="h-4 w-4 text-slate-500" />
                       Hồ sơ cá nhân
                     </button>
-
-                    <Link
-                      href="/xa"
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#1D4ED8] hover:bg-slate-50"
-                    >
-                      <Building2 className="h-4 w-4" />
-                      Cổng điều hành Cấp Xã (/xa)
-                    </Link>
-
-                    <Link
-                      href="/"
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Globe className="h-4 w-4 text-slate-500" />
-                      Trang chủ giới thiệu
-                    </Link>
 
                     {currentUser.role === "ADMIN" && activeUsers.length > 1 && (
                       <div className="my-1 border-t border-slate-100 pt-1">
