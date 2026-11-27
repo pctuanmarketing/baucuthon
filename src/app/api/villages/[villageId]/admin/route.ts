@@ -88,7 +88,7 @@ export async function POST(
     return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
   }
 
-  // Check if profile already exists
+  // Check if profile or auth user already exists
   const { data: existingProfile } = await admin
     .from("profiles")
     .select("id")
@@ -97,10 +97,18 @@ export async function POST(
 
   let userId = existingProfile?.id as string | undefined;
 
+  if (!userId) {
+    const { data: listData } = await admin.auth.admin.listUsers();
+    const existingAuth = listData?.users?.find(
+      (u) => u.email?.toLowerCase() === email
+    );
+    userId = existingAuth?.id;
+  }
+
   if (userId) {
     const { error: updAuthErr } = await admin.auth.admin.updateUserById(
       userId,
-      { password }
+      { password, email_confirm: true }
     );
     if (updAuthErr) {
       return NextResponse.json({ error: updAuthErr.message }, { status: 400 });

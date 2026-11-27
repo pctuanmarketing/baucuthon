@@ -269,10 +269,11 @@ export async function provisionVillageAdmin(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fullName, email, phone, password: input.password }),
     });
-    if (res.ok) {
-      const json = (await res.json()) as { admin: SystemUser };
-      return json.admin;
+    const json = (await res.json()) as { admin?: SystemUser; error?: string };
+    if (!res.ok || !json.admin) {
+      throw new Error(json.error || "Không thể cấp tài khoản ADMIN trên Supabase.");
     }
+    return json.admin;
   }
 
   const st = await loadElectionState(villageId);

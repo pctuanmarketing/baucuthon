@@ -231,8 +231,13 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const activeUsers = (state.config.systemUsers ?? []).filter(
     (u) => u.status === "active"
   );
+  const localSessionUserId =
+    typeof window !== "undefined"
+      ? window.localStorage.getItem(`bau_cu_thon_user_${village.id}`)
+      : null;
+  const resolvedUserId = localSessionUserId || state.config.activeUserId;
   const loggedInUser =
-    activeUsers.find((u) => u.id === state.config.activeUserId) ?? null;
+    activeUsers.find((u) => u.id === resolvedUserId) ?? null;
 
   if (!loggedInUser) {
     return (
@@ -686,6 +691,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                       <button
                         type="button"
                         onClick={() => {
+                          if (typeof window !== "undefined") {
+                            window.localStorage.removeItem(
+                              `bau_cu_thon_user_${village.id}`
+                            );
+                          }
                           handleUpdateState({
                             ...state,
                             config: { ...state.config, activeUserId: "" },

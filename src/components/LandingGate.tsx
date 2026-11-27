@@ -222,6 +222,40 @@ export function LandingGate({
         }
         if (json.user.role === "SUPER_ADMIN") {
           saveCommuneSession(json.user);
+        } else {
+          if (typeof window !== "undefined" && json.user.villageId) {
+            window.localStorage.setItem(
+              `bau_cu_thon_user_${json.user.villageId}`,
+              json.user.id
+            );
+          }
+          if (
+            mode === "village" &&
+            activeVillageId &&
+            json.user.villageId &&
+            json.user.villageId !== activeVillageId
+          ) {
+            setLoginError(
+              "Tài khoản này không thuộc đơn vị Thôn hiện tại. Vui lòng kiểm tra lại đúng link thôn."
+            );
+            return;
+          }
+          if (mode === "village") {
+            const existingUsers = state.config.systemUsers ?? [];
+            const hasUser = existingUsers.some((u) => u.id === json.user!.id);
+            onUpdateState({
+              ...state,
+              config: {
+                ...state.config,
+                activeUserId: json.user.id,
+                systemUsers: hasUser
+                  ? existingUsers.map((u) =>
+                      u.id === json.user!.id ? json.user! : u
+                    )
+                  : [...existingUsers, json.user],
+              },
+            });
+          }
         }
         onLoginSuccess?.(json.user, json.user.villageSlug || undefined);
         return;
@@ -601,7 +635,8 @@ export function LandingGate({
                         khẩu: <strong>123456</strong>
                       </div>
                     </>
-                  ) : (
+                  ) : !isSupabaseConfigured() &&
+                    state.config.village.toLowerCase().includes("an trạch") ? (
                     <>
                       <div className="font-bold text-[#0F2C59]">
                         Tài khoản Quản trị Thôn (ADMIN) mặc định:
@@ -611,6 +646,12 @@ export function LandingGate({
                         • Mật khẩu: <strong>123456</strong>
                       </div>
                     </>
+                  ) : (
+                    <div className="text-slate-600">
+                      Đăng nhập bằng tài khoản <strong>ADMIN Thôn</strong> do
+                      Cấp Xã cấp tại <code>/xa</code> hoặc tài khoản cán bộ đã
+                      được duyệt.
+                    </div>
                   )}
                 </div>
               </form>

@@ -285,12 +285,21 @@ export default function CommunePortalPage() {
       setAdminMsg("Mật khẩu phải có tối thiểu 6 ký tự.");
       return;
     }
-    await provisionVillageAdmin(adminTargetVillage.village.id, adminDraft);
-    setAdminMsg(
-      `Đã cấp tài khoản ADMIN (${adminDraft.email.toLowerCase()}) cho ${adminTargetVillage.village.name}.`
-    );
-    setAdminDraft({ fullName: "", email: "", phone: "", password: "" });
-    await refreshAll();
+    setAdminMsg(null);
+    try {
+      await provisionVillageAdmin(adminTargetVillage.village.id, adminDraft);
+      setAdminMsg(
+        `Đã cấp tài khoản ADMIN (${adminDraft.email.toLowerCase()}) cho ${adminTargetVillage.village.name}.`
+      );
+      setAdminDraft({ fullName: "", email: "", phone: "", password: "" });
+      await refreshAll();
+    } catch (err) {
+      setAdminMsg(
+        `Lỗi cấp tài khoản: ${
+          err instanceof Error ? err.message : "Không thể lưu tài khoản"
+        }`
+      );
+    }
   };
 
   const handleExportCommuneExcel = () => {

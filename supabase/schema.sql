@@ -414,6 +414,20 @@ create policy "audit_insert" on public.audit_logs
   );
 
 -- ============================================================================
+-- PHÂN QUYỀN TRUY CẬP SCHEMA & BẢNG CHO SUPABASE ROLES (QUAN TRỌNG)
+-- ============================================================================
+
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant all on all routines in schema public to service_role;
+
+grant select on public.villages to anon, authenticated;
+grant select, insert, update, delete on public.profiles, public.election_configs, public.households, public.ballots, public.manual_tallies, public.audit_logs to authenticated;
+grant execute on function public.get_my_profile() to anon, authenticated, service_role;
+grant execute on function public.insert_ballot_batch(uuid, text, jsonb) to authenticated, service_role;
+
+-- ============================================================================
 -- REALTIME PUBLICATION & SEED THÔN MẪU
 -- ============================================================================
 
