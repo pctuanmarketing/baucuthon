@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  resolveVillageByIdOrSlug,
+} from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export async function PATCH(
@@ -36,10 +39,15 @@ export async function PATCH(
   if (body.province !== undefined) patch.province = body.province.trim();
   if (body.status !== undefined) patch.status = body.status;
 
+  const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!target) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
   const { data, error } = await admin
     .from("villages")
     .update(patch)
-    .eq("id", villageId)
+    .eq("id", target.id)
     .select()
     .single();
 
@@ -67,7 +75,12 @@ export async function DELETE(
     );
   }
 
-  const { error } = await admin.from("villages").delete().eq("id", villageId);
+  const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!target) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
+  const { error } = await admin.from("villages").delete().eq("id", target.id);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }

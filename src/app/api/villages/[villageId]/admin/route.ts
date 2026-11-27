@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  resolveVillageByIdOrSlug,
+} from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export async function GET(
@@ -16,10 +19,15 @@ export async function GET(
     return NextResponse.json({ mode: "local", admins: [] });
   }
 
+  const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!target) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
   const { data, error } = await admin
     .from("profiles")
     .select("id, village_id, full_name, email, phone, role, scope, status")
-    .eq("village_id", villageId)
+    .eq("village_id", target.id)
     .eq("role", "ADMIN");
 
   if (error) {
@@ -75,6 +83,11 @@ export async function POST(
     );
   }
 
+  const { data: target } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!target) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
   // Check if profile already exists
   const { data: existingProfile } = await admin
     .from("profiles")
@@ -113,7 +126,7 @@ export async function POST(
     .upsert(
       {
         id: userId,
-        village_id: villageId,
+        village_id: target.id,
         full_name: fullName,
         email,
         phone: body.phone?.trim() || "",

@@ -29,19 +29,24 @@ export async function POST(req: NextRequest) {
 
   // Bootstrap initial SUPER_ADMIN once if database has no SUPER_ADMIN yet
   if (email === "xahoatien@hoatien.gov.vn" && password === "123456") {
-    const { count, error: countErr } = await admin
+    const { data: existingAdmins, error: countErr } = await admin
       .from("profiles")
-      .select("id", { count: "exact", head: true })
-      .eq("role", "SUPER_ADMIN");
+      .select("id")
+      .eq("role", "SUPER_ADMIN")
+      .limit(1);
 
     if (countErr) {
       return NextResponse.json(
-        { error: `Lỗi truy vấn Supabase profiles: ${countErr.message}` },
+        {
+          error: `Lỗi truy vấn Supabase profiles: ${
+            countErr.message || countErr.details || countErr.code || "Chưa chạy schema.sql hoặc sai URL/Key"
+          }`,
+        },
         { status: 500 }
       );
     }
 
-    if ((count ?? 0) === 0) {
+    if (!existingAdmins || existingAdmins.length === 0) {
       const { data: listData, error: listErr } =
         await admin.auth.admin.listUsers();
       if (listErr) {

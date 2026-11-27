@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  resolveVillageByIdOrSlug,
+} from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import { ElectionState } from "@/types/election";
@@ -18,31 +21,31 @@ export async function GET(
     return NextResponse.json({ mode: "local", state: null });
   }
 
-  const [{ data: village }, { data: cfg }, { data: hh }, { data: bl }, { data: mt }, { data: profs }] =
+  const { data: village } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!village) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
+  const [{ data: cfg }, { data: hh }, { data: bl }, { data: mt }, { data: profs }] =
     await Promise.all([
-      admin.from("villages").select("*").eq("id", villageId).maybeSingle(),
       admin
         .from("election_configs")
         .select("*")
-        .eq("village_id", villageId)
+        .eq("village_id", village.id)
         .maybeSingle(),
       admin
         .from("households")
         .select("*")
-        .eq("village_id", villageId)
+        .eq("village_id", village.id)
         .order("stt", { ascending: true }),
       admin
         .from("ballots")
         .select("*")
-        .eq("village_id", villageId)
+        .eq("village_id", village.id)
         .order("ballot_index", { ascending: true }),
-      admin.from("manual_tallies").select("*").eq("village_id", villageId),
-      admin.from("profiles").select("*").eq("village_id", villageId),
+      admin.from("manual_tallies").select("*").eq("village_id", village.id),
+      admin.from("profiles").select("*").eq("village_id", village.id),
     ]);
-
-  if (!village) {
-    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
-  }
 
   const defaults = createDefaultElectionState();
   const ttManual = mt?.find((m) => m.position === "truong_thon");
@@ -184,11 +187,16 @@ export async function PUT(
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 
+  const { data: village } = await resolveVillageByIdOrSlug(admin, villageId);
+  if (!village) {
+    return NextResponse.json({ error: "Không tìm thấy thôn." }, { status: 404 });
+  }
+
   const state = (await req.json()) as ElectionState;
   const { config } = state;
 
   await admin.from("election_configs").upsert({
-    village_id: villageId,
+    village_id: village.id,
     term: config.term,
     election_date: config.electionDate,
     election_time: config.electionTime,
@@ -211,7 +219,7 @@ export async function PUT(
     const mt = state.manualTally[pos];
     await admin.from("manual_tallies").upsert(
       {
-        village_id: villageId,
+        village_id: village.id,
         position: pos,
         tally_mode: state.tallyMode[pos],
         received_ballots: mt.receivedBallots ?? 0,
