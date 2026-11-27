@@ -29,38 +29,80 @@ export async function POST(req: NextRequest) {
 
   // Bootstrap initial SUPER_ADMIN once if database has no SUPER_ADMIN yet
   if (email === "xahoatien@hoatien.gov.vn" && password === "123456") {
-    const { count } = await admin
+    const { count, error: countErr } = await admin
       .from("profiles")
       .select("id", { count: "exact", head: true })
       .eq("role", "SUPER_ADMIN");
 
+    if (countErr) {
+      return NextResponse.json(
+        { error: `Lỗi truy vấn Supabase profiles: ${countErr.message}` },
+        { status: 500 }
+      );
+    }
+
     if ((count ?? 0) === 0) {
-      const { data: listData } = await admin.auth.admin.listUsers();
+      const { data: listData, error: listErr } =
+        await admin.auth.admin.listUsers();
+      if (listErr) {
+        return NextResponse.json(
+          { error: `Lỗi Supabase Admin Auth: ${listErr.message}` },
+          { status: 500 }
+        );
+      }
+
       const existingAuth = listData?.users?.find(
         (u) => u.email?.toLowerCase() === email
       );
       let saId = existingAuth?.id;
-      if (!saId) {
-        const { data: created } = await admin.auth.admin.createUser({
-          email,
+      if (saId) {
+        const { error: updErr } = await admin.auth.admin.updateUserById(saId, {
           password,
           email_confirm: true,
         });
-        saId = created?.user?.id;
-      }
-      if (saId) {
-        await admin.from("profiles").upsert(
-          {
-            id: saId,
-            village_id: null,
-            full_name: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
+        if (updErr) {
+          return NextResponse.json(
+            { error: `Lỗi cập nhật user SUPER_ADMIN: ${updErr.message}` },
+            { status: 500 }
+          );
+        }
+      } else {
+        const { data: created, error: createErr } =
+          await admin.auth.admin.createUser({
             email,
-            phone: "02363686868",
-            role: "SUPER_ADMIN",
-            scope: "all",
-            status: "active",
-          },
-          { onConflict: "id" }
+            password,
+            email_confirm: true,
+          });
+        if (createErr || !created?.user) {
+          return NextResponse.json(
+            {
+              error: `Lỗi tạo user SUPER_ADMIN: ${
+                createErr?.message || "Unknown"
+              }`,
+            },
+            { status: 500 }
+          );
+        }
+        saId = created.user.id;
+      }
+
+      const { error: upsertErr } = await admin.from("profiles").upsert(
+        {
+          id: saId,
+          village_id: null,
+          full_name: "CÁN BỘ QUẢN TRỊ CẤP XÃ",
+          email,
+          phone: "02363686868",
+          role: "SUPER_ADMIN",
+          scope: "all",
+          status: "active",
+        },
+        { onConflict: "id" }
+      );
+      if (upsertErr) {
+        return NextResponse.json(
+          { error: `Lỗi lưu profile SUPER_ADMIN: ${upsertErr.message}` },
+          { status: 500 }
         );
       }
     }
@@ -71,7 +113,7 @@ export async function POST(req: NextRequest) {
 
   if (signInErr || !signInData.user) {
     return NextResponse.json(
-      { error: "Email hoặc mật khẩu không đúng." },
+      { error: `Đăng nhập thất bại: ${signInErr?.message || "Sai email hoặc mật khẩu."}` },
       { status: 401 }
     );
   }
