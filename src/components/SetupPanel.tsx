@@ -515,6 +515,9 @@ export function SetupPanel({
                 >
                   <option value="bo_phieu_kin">Hình thức: Bỏ phiếu kín</option>
                   <option value="gio_tay">Hình thức: Biểu quyết giơ tay</option>
+                  <option value="phat_phieu_ho_gia_dinh">
+                    Hình thức: Phát phiếu lấy ý kiến hộ gia đình
+                  </option>
                 </select>
                 <button
                   type="button"

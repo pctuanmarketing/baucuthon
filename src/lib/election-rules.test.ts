@@ -3,6 +3,7 @@ import {
   checkMeetingQuorum,
   computePositionResult,
   createDefaultElectionState,
+  deriveTallyFromBallots,
   evaluateElectionSchedule,
   parseApprovalExpression,
   parseStrikeExpression,
@@ -508,5 +509,35 @@ describe("parseApprovalExpression (Ban Thanh tra nhân dân - 15 ứng viên)", 
     const badIdx = parseApprovalExpression("16", fifteenCandidates);
     expect(badIdx.mode).toBe("syntax_error");
     expect(badIdx.inputError).toContain("15");
+  });
+
+  it("supports 3-state approval (Agree, Disagree, No-result x5) and counts disagreedVotes accurately", () => {
+    const res = parseApprovalExpression("3 7 x5", fifteenCandidates);
+    expect(res.isValid).toBe(true);
+    expect(res.struckNumbers).toEqual([3, 7]);
+    expect(res.abstainedNumbers).toEqual([5]);
+    expect(res.electedCandidates).toHaveLength(12);
+
+    const tally = deriveTallyFromBallots(
+      [
+        {
+          id: "b1",
+          index: 1,
+          position: "bttnd",
+          isValid: true,
+          voteChoice: "approval",
+          struckNumbers: [3, 7, -5],
+          selectedCandidateIds: res.electedCandidates.map((c) => c.id),
+          timestamp: Date.now(),
+        },
+      ],
+      fifteenCandidates.map((c) => c.id)
+    );
+    expect(tally.candidateVotes["ttnd-1"]).toBe(1);
+    expect(tally.candidateVotes["ttnd-3"]).toBe(0);
+    expect(tally.candidateVotes["ttnd-5"]).toBe(0);
+    expect(tally.candidateDisagreedVotes?.["ttnd-3"]).toBe(1);
+    expect(tally.candidateDisagreedVotes?.["ttnd-7"]).toBe(1);
+    expect(tally.candidateDisagreedVotes?.["ttnd-5"]).toBe(0);
   });
 });

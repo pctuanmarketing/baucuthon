@@ -445,8 +445,10 @@ export function deriveTallyFromBallots(
   candidateIds: string[]
 ): ManualTally {
   const candidateVotes: Record<string, number> = {};
+  const candidateDisagreedVotes: Record<string, number> = {};
   for (const id of candidateIds) {
     candidateVotes[id] = 0;
+    candidateDisagreedVotes[id] = 0;
   }
 
   let validBallots = 0;
@@ -455,9 +457,24 @@ export function deriveTallyFromBallots(
   for (const ballot of ballots) {
     if (ballot.isValid) {
       validBallots += 1;
-      for (const cid of ballot.selectedCandidateIds) {
+      const agreedSet = new Set(ballot.selectedCandidateIds);
+      for (const cid of agreedSet) {
         if (cid in candidateVotes) {
           candidateVotes[cid] += 1;
+        }
+      }
+
+      if (ballot.voteChoice === "khong_dong_y" && candidateIds.length === 1) {
+        candidateDisagreedVotes[candidateIds[0]] += 1;
+      } else if (Array.isArray(ballot.struckNumbers)) {
+        for (const num of ballot.struckNumbers) {
+          // Positive numbers denote Disagree / Struck; negative numbers denote Abstained (no result)
+          if (num > 0 && num <= candidateIds.length) {
+            const cid = candidateIds[num - 1];
+            if (cid && !agreedSet.has(cid)) {
+              candidateDisagreedVotes[cid] += 1;
+            }
+          }
         }
       }
     } else {
@@ -472,6 +489,7 @@ export function deriveTallyFromBallots(
     validBallots,
     invalidBallots,
     candidateVotes,
+    candidateDisagreedVotes,
   };
 }
 
@@ -613,11 +631,19 @@ export function computePositionResult(
       const votes = effectiveTally.candidateVotes[candidate.id] ?? 0;
       const percentage =
         denominator > 0 ? Number(((votes / denominator) * 100).toFixed(2)) : 0;
+      const disagreedVotes =
+        effectiveTally.candidateDisagreedVotes?.[candidate.id] ?? 0;
+      const disagreedPercentage =
+        denominator > 0
+          ? Number(((disagreedVotes / denominator) * 100).toFixed(2))
+          : 0;
       const meetsThreshold = denominator > 0 && votes >= requiredMinVotes;
       return {
         candidate,
         votes,
         percentage,
+        disagreedVotes,
+        disagreedPercentage,
         meetsThreshold,
       };
     })
@@ -687,6 +713,7 @@ export function computePositionResult(
 export interface StrikeParseResult {
   mode: "invalid_manual" | "strike" | "syntax_error";
   struckNumbers: number[];
+  abstainedNumbers?: number[];
   electedCandidates: Candidate[];
   isValid: boolean;
   reason?: InvalidReason;
@@ -694,11 +721,9 @@ export interface StrikeParseResult {
 }
 
 /**
- * Phân tích biểu thức gạch tên ứng cử viên trên lá phiếu.
+ * Phân tích biểu thức gạch tên hoặc biểu quyết Đồng ý / Không đồng ý / Không tính.
  * - "e" hoặc "0": phiếu không hợp lệ thủ công.
- * - Khi số ứng cử viên <= 9 và không có dấu phân cách: "134" => gạch 1, 3, 4.
- * - Khi có dấu phân cách (khoảng trắng, phẩy, chấm, gạch ngang) hoặc >= 10 ứng cử viên: "1 10" => gạch 1, 10.
- * - Phát hiện ký tự lạ hoặc STT vượt quá danh sách ứng cử viên để chặn nhập nhầm.
+ * - Khi ruleMode === "approval" (Ban TTND): hỗ trợ "3 7" (Không đồng ý 3,7) và "x5" / "?5" (Không tính kết quả cho số 5).
  */
 export function parseStrikeExpression(
   rawInput: string,
@@ -712,6 +737,7 @@ export function parseStrikeExpression(
     return {
       mode: "syntax_error",
       struckNumbers: [],
+      abstainedNumbers: [],
       electedCandidates: [],
       isValid: false,
       reason: "khac",
@@ -723,58 +749,79 @@ export function parseStrikeExpression(
     return {
       mode: "invalid_manual",
       struckNumbers: [],
+      abstainedNumbers: [],
       electedCandidates: [],
       isValid: false,
       reason: "khong_dung_mau",
     };
   }
 
-  if (raw.length > 0 && /[^0-9\s,.\-]/.test(raw)) {
+  const invalidCharRe =
+    ruleMode === "approval" ? /[^0-9x?\s,.\-]/ : /[^0-9\s,.\-]/;
+  if (raw.length > 0 && invalidCharRe.test(raw)) {
     return {
       mode: "syntax_error",
       struckNumbers: [],
+      abstainedNumbers: [],
       electedCandidates: [],
       isValid: false,
       inputError:
         ruleMode === "approval"
-          ? `Ký tự không hợp lệ. Nhập STT ứng viên KHÔNG ĐỒNG Ý (1..${candidates.length}, cách nhau bởi dấu cách) hoặc e / 0 cho phiếu hỏng.`
+          ? `Ký tự không hợp lệ. Nhập STT Không đồng ý (1..${candidates.length}), thêm x trước số để Không tính (VD: x5), hoặc e / 0 cho phiếu hỏng.`
           : `Ký tự không hợp lệ. Chỉ nhập STT ứng cử viên bị gạch (1..${candidates.length}) hoặc nhập e / 0 cho phiếu hỏng.`,
     };
   }
 
   const struckSet = new Set<number>();
+  const abstainedSet = new Set<number>();
   if (raw.length > 0) {
-    const hasSeparators = /[\s,.\-]/.test(raw);
+    const hasSeparators = /[\s,.\-]/.test(raw) || /[x?]/.test(raw);
     const tokens =
       hasSeparators || candidates.length >= 10
         ? raw.split(/[\s,.\-]+/).filter(Boolean)
         : raw.split("");
 
     for (const token of tokens) {
-      const num = Number(token);
-      if (!Number.isInteger(num) || num < 1 || num > candidates.length) {
+      const isAbstain = token.startsWith("x") || token.startsWith("?");
+      const numStr = isAbstain ? token.slice(1) : token;
+      const num = Number(numStr);
+      if (
+        (isAbstain && ruleMode !== "approval") ||
+        !numStr ||
+        !Number.isInteger(num) ||
+        num < 1 ||
+        num > candidates.length
+      ) {
         return {
           mode: "syntax_error",
           struckNumbers: [],
+          abstainedNumbers: [],
           electedCandidates: [],
           isValid: false,
           inputError: `STT "${token}" không hợp lệ (danh sách hiện có ${candidates.length} ứng cử viên từ 1 đến ${candidates.length}).`,
         };
       }
-      struckSet.add(num);
+      if (isAbstain) {
+        struckSet.delete(num);
+        abstainedSet.add(num);
+      } else {
+        abstainedSet.delete(num);
+        struckSet.add(num);
+      }
     }
   }
 
-  const electedCandidates = candidates.filter(
-    (_, idx) => !struckSet.has(idx + 1)
-  );
+  const electedCandidates = candidates.filter((_, idx) => {
+    const num = idx + 1;
+    return !struckSet.has(num) && !abstainedSet.has(num);
+  });
 
-  // Ban TTND (approval mode): voters choose Agree/Disagree per candidate without striking out;
-  // any number of agreed candidates (0..N) is valid unless the ballot itself is spoiled/invalid.
+  // Ban TTND (approval mode): voters choose Agree / Disagree / No-result per candidate without striking out
   if (ruleMode === "approval") {
     return {
       mode: "strike",
       struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
+      abstainedNumbers: Array.from(abstainedSet).sort((a, b) => a - b),
       electedCandidates,
       isValid: true,
     };
@@ -794,6 +841,7 @@ export function parseStrikeExpression(
   return {
     mode: "strike",
     struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
+    abstainedNumbers: [],
     electedCandidates,
     isValid,
     reason,

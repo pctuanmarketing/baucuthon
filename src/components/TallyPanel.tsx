@@ -210,6 +210,11 @@ export function TallyPanel({
       return;
     }
 
+    const encodedStruck = [
+      ...strikePreview.struckNumbers,
+      ...(strikePreview.abstainedNumbers ?? []).map((n) => -n),
+    ];
+
     const nextBallot: BallotRecord = {
       id: generateBallotId(),
       index: ballots.length + 1,
@@ -217,7 +222,7 @@ export function TallyPanel({
       isValid: strikePreview.isValid,
       voteChoice:
         strikePreview.isValid && isApprovalMode ? "approval" : undefined,
-      struckNumbers: strikePreview.struckNumbers,
+      struckNumbers: encodedStruck,
       invalidReason: strikePreview.isValid
         ? undefined
         : strikePreview.mode === "invalid_manual"
@@ -261,8 +266,23 @@ export function TallyPanel({
   const toggleDigitInInput = (digit: number) => {
     if (isLocked) return;
     const s = String(digit);
+    const xToken = `x${s}`;
     setArmedConfirm(false);
     setStrikeInput((prev) => {
+      if (isApprovalMode) {
+        const parts = prev
+          .split(/[\s,.\-]+/)
+          .map((p) => p.trim().toLowerCase())
+          .filter(Boolean);
+        // Cycle: Agreed (absent) -> Disagreed ("3") -> Abstained ("x3") -> Agreed
+        if (parts.includes(s)) {
+          return parts.map((p) => (p === s ? xToken : p)).join(" ");
+        }
+        if (parts.includes(xToken)) {
+          return parts.filter((p) => p !== xToken).join(" ");
+        }
+        return [...parts, s].join(" ");
+      }
       if (posCfg.candidates.length >= 10) {
         const parts = prev
           .split(/[\s,.\-]+/)
@@ -550,7 +570,10 @@ export function TallyPanel({
           isValid: batchPreview.isValid,
           voteChoice:
             batchPreview.isValid && isApprovalMode ? "approval" : undefined,
-          struckNumbers: batchPreview.struckNumbers,
+          struckNumbers: [
+            ...batchPreview.struckNumbers,
+            ...(batchPreview.abstainedNumbers ?? []).map((n) => -n),
+          ],
           invalidReason: batchPreview.isValid
             ? undefined
             : batchPreview.mode === "invalid_manual"
@@ -680,6 +703,7 @@ export function TallyPanel({
                     (r) => r.candidate.id === cand.id
                   );
                   const votes = resItem?.votes ?? 0;
+                  const disagreedVotes = resItem?.disagreedVotes ?? 0;
                   const pct = resItem?.percentage ?? 0;
                   const isElected = resItem?.isElected ?? false;
                   const thresholdPct =
@@ -716,6 +740,16 @@ export function TallyPanel({
                         <div className="text-[11px] text-slate-400">
                           {cand.residence}
                         </div>
+                        {isApprovalMode && (
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
+                              Đồng ý: {votes}
+                            </span>
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                              Không ĐY: {disagreedVotes}
+                            </span>
+                          </div>
+                        )}
                         {isSingleCandidate && (
                           <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-semibold">
                             <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
@@ -1152,13 +1186,18 @@ export function TallyPanel({
                     const num = idx + 1;
                     const isDisagreedOrStruck =
                       strikePreview.struckNumbers.includes(num);
+                    const isAbstained =
+                      isApprovalMode &&
+                      (strikePreview.abstainedNumbers ?? []).includes(num);
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => toggleDigitInInput(num)}
                         className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                          isDisagreedOrStruck
+                          isAbstained
+                            ? "border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200"
+                            : isDisagreedOrStruck
                             ? isApprovalMode
                               ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                               : "border-rose-300 bg-rose-50 text-rose-700 line-through"
@@ -1168,7 +1207,11 @@ export function TallyPanel({
                         [{num}] {c.fullName}
                         {isApprovalMode && (
                           <span className="ml-1.5 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-bold">
-                            {isDisagreedOrStruck ? "✕ Không ĐY" : "✓ Đồng ý"}
+                            {isAbstained
+                              ? "○ Không tính"
+                              : isDisagreedOrStruck
+                              ? "✕ Không ĐY"
+                              : "✓ Đồng ý"}
                           </span>
                         )}
                       </button>

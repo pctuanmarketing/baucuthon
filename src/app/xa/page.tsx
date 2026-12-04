@@ -44,6 +44,7 @@ import {
   loadVillagesRegistry,
   provisionVillageAdmin,
   saveCommuneSession,
+  saveElectionState,
   setActiveVillageId,
   updateVillageTenant,
 } from "@/lib/storage";
@@ -116,6 +117,9 @@ export default function CommunePortalPage() {
   // Provision Admin Modal
   const [adminTargetVillage, setAdminTargetVillage] =
     useState<VillageOverview | null>(null);
+  const [syncingBttnd, setSyncingBttnd] = useState(false);
+  const [syncBttndMsg, setSyncBttndMsg] = useState<string | null>(null);
+  const [sourceBttndVillageId, setSourceBttndVillageId] = useState<string>("");
   const [adminDraft, setAdminDraft] = useState({
     fullName: "",
     email: "",
@@ -404,6 +408,129 @@ export default function CommunePortalPage() {
     selectedView === "all"
       ? null
       : overviews.find((o) => o.village.id === selectedView) ?? null;
+
+  const communeBttndRequiredMin =
+    totalAllHouseholds > 0 ? Math.floor(totalAllHouseholds / 2) + 1 : 1;
+
+  const communeBttndAggregate = (() => {
+    const map = new Map<
+      string,
+      {
+        fullName: string;
+        residence: string;
+        votes: number;
+        disagreedVotes: number;
+        villagesCount: number;
+      }
+    >();
+    for (const o of overviews) {
+      for (const item of o.bttndResult.candidateResults) {
+        const key = item.candidate.fullName.trim().toLowerCase();
+        const cur = map.get(key) ?? {
+          fullName: item.candidate.fullName,
+          residence: item.candidate.residence,
+          votes: 0,
+          disagreedVotes: 0,
+          villagesCount: 0,
+        };
+        cur.votes += item.votes;
+        cur.disagreedVotes += item.disagreedVotes ?? 0;
+        cur.villagesCount += 1;
+        map.set(key, cur);
+      }
+    }
+    return Array.from(map.values())
+      .map((row) => {
+        const pct =
+          totalAllHouseholds > 0
+            ? Number(((row.votes / totalAllHouseholds) * 100).toFixed(2))
+            : 0;
+        const disagreedPct =
+          totalAllHouseholds > 0
+            ? Number(
+                ((row.disagreedVotes / totalAllHouseholds) * 100).toFixed(2)
+              )
+            : 0;
+        return {
+          ...row,
+          pct,
+          disagreedPct,
+          isElected:
+            totalAllHouseholds > 0 && row.votes >= communeBttndRequiredMin,
+        };
+      })
+      .sort((a, b) => b.votes - a.votes);
+  })();
+
+  const handleSyncBttndCandidates = async () => {
+    const fallbackSource =
+      overviews.find(
+        (o) => o.state.config.positions.bttnd.candidates.length >= 15
+      ) ?? overviews[0];
+    const source =
+      overviews.find((o) => o.village.id === sourceBttndVillageId) ??
+      fallbackSource;
+    if (!source) return;
+    const sourceCfg = source.state.config.positions.bttnd;
+    if (sourceCfg.candidates.length === 0) {
+      setSyncBttndMsg("Thôn nguồn chưa có ứng cử viên Ban TTND nào.");
+      return;
+    }
+    setSyncingBttnd(true);
+    setSyncBttndMsg(null);
+    try {
+      for (const target of overviews) {
+        if (target.village.id === source.village.id) continue;
+        await saveElectionState(
+          {
+            ...target.state,
+            config: {
+              ...target.state.config,
+              positions: {
+                ...target.state.config.positions,
+                bttnd: {
+                  ...target.state.config.positions.bttnd,
+                  quota: Math.max(
+                    sourceCfg.quota,
+                    sourceCfg.candidates.length
+                  ),
+                  candidates: sourceCfg.candidates.map((c) => ({ ...c })),
+                },
+              },
+            },
+          },
+          target.village.id
+        );
+      }
+      await refreshAll();
+      setSyncBttndMsg(
+        `Đã đồng bộ ${sourceCfg.candidates.length} ứng cử viên Ban TTND từ ${source.village.name} xuống toàn bộ ${overviews.length} thôn.`
+      );
+    } catch (err) {
+      setSyncBttndMsg(
+        err instanceof Error ? err.message : "Lỗi đồng bộ danh sách BTTND."
+      );
+    } finally {
+      setSyncingBttnd(false);
+    }
+  };
+
+  const handleExportCommuneBttndExcel = () => {
+    const rows = communeBttndAggregate.map((r, idx) => ({
+      STT: idx + 1,
+      "Họ và tên": r.fullName,
+      "Đơn vị / Thôn": r.residence,
+      "Phiếu Đồng ý (Toàn xã)": r.votes,
+      "Tỷ lệ Đồng ý (%)": r.pct,
+      "Phiếu Không đồng ý": r.disagreedVotes,
+      "Tỷ lệ Không ĐY (%)": r.disagreedPct,
+      "Kết quả (>50% toàn xã)": r.isElected ? "TRÚNG CỬ" : "Chưa đạt",
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "TongHop_BTTND_Xa");
+    XLSX.writeFile(wb, "Tong-hop-Ban-TTND-Toan-Xa.xlsx");
+  };
 
   return (
     <div className="flex min-h-screen bg-[#F4F6F9] text-[#0F2C59]">
@@ -1230,6 +1357,141 @@ export default function CommunePortalPage() {
                     </table>
                   </div>
                 )}
+              </div>
+
+              {/* Commune-wide Ban Thanh tra nhan dan Aggregation (Phụ lục 1 - Bước 3) */}
+              <div className="rounded-2xl border border-purple-200 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase text-slate-900">
+                      <Trophy className="h-4 w-4 text-purple-600" />
+                      Tổng hợp Kết quả Bầu Ban Thanh tra nhân dân Toàn Xã
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Cộng dồn từ {overviews.length} thôn • Tổng đại diện hộ
+                      toàn xã: <strong>{totalAllHouseholds}</strong> hộ • Ngưỡng
+                      trúng cử (&gt;50% toàn xã):{" "}
+                      <strong className="text-purple-700">
+                        ≥ {communeBttndRequiredMin} phiếu
+                      </strong>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={sourceBttndVillageId}
+                      onChange={(e) => setSourceBttndVillageId(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                    >
+                      <option value="">Chọn thôn nguồn danh sách 15 người...</option>
+                      {overviews.map((o) => (
+                        <option key={o.village.id} value={o.village.id}>
+                          {o.village.name} (
+                          {o.state.config.positions.bttnd.candidates.length} ứng
+                          viên)
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={syncingBttnd || overviews.length < 2}
+                      onClick={handleSyncBttndCandidates}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-purple-800 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          syncingBttnd ? "animate-spin" : ""
+                        }`}
+                      />
+                      Đồng bộ DS BTTND xuống các Thôn
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportCommuneBttndExcel}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                      Xuất Excel Toàn Xã
+                    </button>
+                  </div>
+                </div>
+
+                {syncBttndMsg && (
+                  <div className="mb-3 rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-2 text-xs font-semibold text-purple-900">
+                    {syncBttndMsg}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                        <th className="px-3 py-2.5 text-center">Hạng</th>
+                        <th className="px-3 py-2.5">Họ và tên ứng cử viên</th>
+                        <th className="px-3 py-2.5">Thôn / Đơn vị</th>
+                        <th className="px-3 py-2.5 text-center">Số thôn báo</th>
+                        <th className="px-3 py-2.5 text-center text-emerald-700">
+                          Phiếu Đồng ý
+                        </th>
+                        <th className="px-3 py-2.5 text-center text-rose-700">
+                          Không đồng ý
+                        </th>
+                        <th className="px-3 py-2.5 text-center">Kết quả</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {communeBttndAggregate.map((row, idx) => (
+                        <tr key={row.fullName + idx} className="hover:bg-slate-50">
+                          <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-500">
+                            #{idx + 1}
+                          </td>
+                          <td className="px-3 py-2.5 font-bold text-slate-900">
+                            {row.fullName}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600">
+                            {row.residence}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono text-slate-500">
+                            {row.villagesCount}/{overviews.length}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-extrabold text-emerald-700">
+                            {row.votes}{" "}
+                            <span className="text-[10px] font-semibold">
+                              ({row.pct}%)
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-bold text-rose-700">
+                            {row.disagreedVotes}{" "}
+                            <span className="text-[10px] font-semibold">
+                              ({row.disagreedPct}%)
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {row.isElected ? (
+                              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                Trúng cử
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-500">
+                                Chưa đạt
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {communeBttndAggregate.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="py-8 text-center text-slate-400"
+                          >
+                            Chưa có dữ liệu ứng cử viên Ban TTND từ các thôn.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </>
           )}

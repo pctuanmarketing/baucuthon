@@ -271,6 +271,34 @@ export function HelpPanel({ onNavigate }: HelpPanelProps) {
         </div>
       </div>
 
+      {/* Official Meeting Script (3133/UBND-VHXH & Góp ý MT) */}
+      <div className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#0F2C59]">
+          <BookOpen className="h-4 w-4 text-indigo-600" />
+          Kịch bản Điều hành Hội nghị Bầu cử (Công văn 3133/UBND &amp; UBMTTQ)
+        </h3>
+        <ol className="grid gap-2.5 text-xs text-slate-700 md:grid-cols-2">
+          {[
+            "1. Tuyên bố lý do, giới thiệu đại biểu (07:30 – 08:00), kiểm tra túc số >50% đại diện hộ gia đình tham dự.",
+            "2. Thông qua chương trình; biểu quyết cử Thư ký cuộc họp (>50% đại diện hộ dự họp giơ tay đồng ý).",
+            "3. Công bố Quyết định 1954/QĐ-UBND (bầu Trưởng thôn), Quyết định thành lập Tổ bầu cử, Tiêu chuẩn Trưởng thôn & Quyết định 87/QĐ-MTTQ-BTT (bầu Ban TTND).",
+            "4. Ban Công tác Mặt trận giới thiệu danh sách ứng cử Trưởng thôn và danh sách chung 15 người ứng cử Ban TTND xã; mời đại diện hộ tự ứng cử, đề cử.",
+            "5. Thảo luận, biểu quyết thống nhất danh sách ứng cử viên và biểu quyết chọn hình thức bầu (Bỏ phiếu kín hoặc Giơ tay, đạt >50% hộ dự họp đồng ý).",
+            "6. Nếu Bỏ phiếu kín: Hướng dẫn thể lệ (Ban TTND đánh dấu X vào ô Đồng ý hoặc Không đồng ý cho từng người; bỏ trống/đánh 2 ô thì không tính kết quả cho người đó), phát 2 phiếu khác màu cùng lúc.",
+            "7. Nếu Giơ tay: Biểu quyết bầu Trưởng thôn xong mới tiếp tục biểu quyết bầu Ban Thanh tra nhân dân xã.",
+            "8. Kiểm phiếu công khai (có mặt 02 đại diện hộ chứng kiến), lập Biên bản Mẫu 02 (03 bản) và Biên bản cuộc họp Mẫu 03.",
+            "9. Công bố kết quả tại chỗ, mời người trúng cử Trưởng thôn ra mắt. Bàn giao hồ sơ về UBND & UBMTTQ xã ngày 07/12/2026.",
+          ].map((line, i) => (
+            <li
+              key={i}
+              className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 leading-relaxed"
+            >
+              {line}
+            </li>
+          ))}
+        </ol>
+      </div>
+
       {/* FAQ */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#0F2C59]">

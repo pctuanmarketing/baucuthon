@@ -159,6 +159,14 @@ export async function exportMau02Docx(
     config.totalHouseholds > 0
       ? ((config.attendingHouseholds / config.totalHouseholds) * 100).toFixed(1)
       : "0";
+  const absentHouseholds = Math.max(
+    0,
+    config.totalHouseholds - config.attendingHouseholds
+  );
+  const absentPct =
+    config.totalHouseholds > 0
+      ? ((absentHouseholds / config.totalHouseholds) * 100).toFixed(1)
+      : "0";
 
   const candidateRows = result.candidateResults.map(
     (item, idx) =>
@@ -167,8 +175,12 @@ export async function exportMau02Docx(
           cell(String(idx + 1), false, AlignmentType.CENTER),
           cell(item.candidate.fullName, item.isElected),
           cell(item.candidate.birthYear, false, AlignmentType.CENTER),
-          cell(String(item.votes), true, AlignmentType.CENTER),
-          cell(`${item.percentage}%`, false, AlignmentType.CENTER),
+          cell(`${item.votes} (${item.percentage}%)`, true, AlignmentType.CENTER),
+          cell(
+            `${item.disagreedVotes ?? 0} (${item.disagreedPercentage ?? 0}%)`,
+            false,
+            AlignmentType.CENTER
+          ),
           cell(
             item.isElected ? "Trúng cử" : "Không trúng cử",
             item.isElected,
@@ -237,14 +249,17 @@ export async function exportMau02Docx(
             `1. Tổng số đại diện hộ gia đình trong toàn thôn: ${config.totalHouseholds} hộ.`
           ),
           p(
-            `2. Số đại diện hộ gia đình có mặt tham dự cuộc họp: ${config.attendingHouseholds} hộ (đạt ${attendancePct}%).`
+            `2. Số đại diện hộ gia đình có mặt tham dự cuộc họp: ${config.attendingHouseholds} hộ (chiếm tỷ lệ ${attendancePct}%).`
           ),
-          p(`3. Số phiếu phát ra: ${result.issuedBallots} phiếu.`),
-          p(`4. Số phiếu thu về: ${result.collectedBallots} phiếu.`),
-          p(`5. Số phiếu hợp lệ: ${result.validBallots} phiếu.`),
-          p(`6. Số phiếu không hợp lệ: ${result.invalidBallots} phiếu.`),
           p(
-            `7. Kết quả kiểm phiếu cụ thể (${result.denominatorLabel}: ${result.denominator} hộ; ngưỡng trúng cử > 50%: từ ${result.requiredMinVotes} phiếu trở lên):`,
+            `3. Số hộ gia đình không có người đại diện tham dự: ${absentHouseholds} hộ (chiếm tỷ lệ ${absentPct}%).`
+          ),
+          p(`4. Số phiếu phát ra: ${result.issuedBallots} phiếu.`),
+          p(`5. Số phiếu thu về: ${result.collectedBallots} phiếu.`),
+          p(`6. Số phiếu hợp lệ: ${result.validBallots} phiếu.`),
+          p(`7. Số phiếu không hợp lệ: ${result.invalidBallots} phiếu.`),
+          p(
+            `8. Kết quả kiểm phiếu cụ thể (${result.denominatorLabel}: ${result.denominator} hộ; ngưỡng trúng cử > 50%: từ ${result.requiredMinVotes} phiếu trở lên):`,
             { bold: true, spacingBefore: 120, spacingAfter: 120 }
           ),
           new Table({
@@ -254,9 +269,9 @@ export async function exportMau02Docx(
                 children: [
                   cell("STT", true, AlignmentType.CENTER),
                   cell("Họ và tên ứng cử viên", true, AlignmentType.CENTER),
-                  cell("Năm sinh", true, AlignmentType.CENTER),
-                  cell("Số phiếu", true, AlignmentType.CENTER),
-                  cell("Tỷ lệ (%)", true, AlignmentType.CENTER),
+                  cell("Ngày/Năm sinh", true, AlignmentType.CENTER),
+                  cell("Phiếu Đồng ý (%)", true, AlignmentType.CENTER),
+                  cell("Không đồng ý (%)", true, AlignmentType.CENTER),
                   cell("Kết luận", true, AlignmentType.CENTER),
                 ],
               }),
@@ -265,8 +280,8 @@ export async function exportMau02Docx(
           }),
           p(
             electedNames
-              ? `8. Kết luận: Người trúng cử gồm: ${electedNames}.`
-              : `8. Kết luận: Không có ứng cử viên nào đạt trên 50% theo quy định (${result.denominatorLabel}). Đề nghị báo cáo UBND cấp xã xem xét giải quyết theo quy định.`,
+              ? `9. Kết luận: Người trúng cử gồm: ${electedNames}.`
+              : `9. Kết luận: Không có ứng cử viên nào đạt trên 50% theo quy định (${result.denominatorLabel}). Đề nghị báo cáo UBND/UBMTTQ cấp xã xem xét giải quyết theo quy định.`,
             { bold: true, spacingBefore: 160 }
           ),
           p(
@@ -481,4 +496,163 @@ export async function exportMau03Docx(
 
   const blob = await Packer.toBlob(doc);
   saveAs(blob, `Mau-03-Bien-ban-cuoc-hop-${config.village}.docx`);
+}
+
+export async function exportMau04Docx(
+  config: ElectionConfig,
+  position: PositionType,
+  result: PositionResult
+) {
+  const posTitle =
+    position === "truong_thon"
+      ? "lấy ý kiến hộ gia đình bầu Trưởng thôn / Tổ trưởng TDP"
+      : "lấy ý kiến hộ gia đình bầu Thành viên Ban Thanh tra nhân dân xã";
+
+  const issuedPct =
+    config.totalHouseholds > 0
+      ? ((result.issuedBallots / config.totalHouseholds) * 100).toFixed(1)
+      : "0";
+  const collectedPct =
+    result.issuedBallots > 0
+      ? ((result.collectedBallots / result.issuedBallots) * 100).toFixed(1)
+      : "0";
+
+  const candidateRows = result.candidateResults.map(
+    (item, idx) =>
+      new TableRow({
+        children: [
+          cell(String(idx + 1), false, AlignmentType.CENTER),
+          cell(item.candidate.fullName, item.isElected),
+          cell(`${item.votes} (${item.percentage}%)`, true, AlignmentType.CENTER),
+          cell(
+            `${item.disagreedVotes ?? 0} (${item.disagreedPercentage ?? 0}%)`,
+            false,
+            AlignmentType.CENTER
+          ),
+          cell(
+            item.isElected ? "Đạt >50%" : "Chưa đạt",
+            item.isElected,
+            AlignmentType.CENTER
+          ),
+        ],
+      })
+  );
+
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  };
+
+  const doc = new Document({
+    sections: [
+      {
+        children: [
+          ...headerBlock(
+            config,
+            "Mẫu số 04 (Kèm theo Nghị định số 59/2023/NĐ-CP & Phụ lục 1 HD 05)"
+          ),
+          p("BIÊN BẢN KIỂM PHIẾU", {
+            align: AlignmentType.CENTER,
+            bold: true,
+            size: 30,
+            spacingBefore: 240,
+            spacingAfter: 40,
+          }),
+          p(`Về việc phát phiếu ${posTitle} - Nhiệm kỳ ${config.term}`, {
+            align: AlignmentType.CENTER,
+            bold: true,
+            size: 24,
+            spacingAfter: 180,
+          }),
+          p(
+            `Hôm nay, vào hồi ... giờ ... phút, ngày ${config.electionDate}, tại ${config.location}, ${config.village}, ${config.commune}, Tổ phát phiếu tiến hành kiểm phiếu lấy ý kiến hộ gia đình.`
+          ),
+          p(`Tổ phát phiếu lấy ý kiến hộ gia đình gồm các ông (bà):`),
+          ...config.tallyMembers
+            .filter((m) => m.trim())
+            .map((m, i) =>
+              p(`   ${i + 1}. Ông (bà): ${m}${i === 0 ? " - Tổ trưởng" : " - Thành viên"}`)
+            ),
+          p(`Đại diện hộ gia đình chứng kiến việc kiểm phiếu gồm:`),
+          ...config.witnesses
+            .filter((w) => w.trim())
+            .map((w, i) => p(`   ${i + 1}. Ông (bà): ${w}`)),
+          p(`Kết quả kiểm phiếu lấy ý kiến hộ gia đình như sau:`, {
+            bold: true,
+            spacingBefore: 120,
+          }),
+          p(`- Tổng số hộ gia đình trong thôn: ${config.totalHouseholds} hộ.`),
+          p(`- Số hộ gia đình được phát phiếu: ${result.issuedBallots} (chiếm tỷ lệ ${issuedPct}%).`),
+          p(`- Số phiếu thu về: ${result.collectedBallots} phiếu (chiếm tỷ lệ ${collectedPct}%).`),
+          p(`- Số phiếu hợp lệ: ${result.validBallots} phiếu.`),
+          p(`- Số phiếu không hợp lệ: ${result.invalidBallots} phiếu.`),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  cell("STT", true, AlignmentType.CENTER),
+                  cell("Họ và tên ứng cử viên", true, AlignmentType.CENTER),
+                  cell("Phiếu Đồng ý (%)", true, AlignmentType.CENTER),
+                  cell("Không đồng ý (%)", true, AlignmentType.CENTER),
+                  cell("Kết luận", true, AlignmentType.CENTER),
+                ],
+              }),
+              ...candidateRows,
+            ],
+          }),
+          p(
+            `Biên bản kiểm phiếu lập thành 03 bản có giá trị pháp lý như nhau, có chữ ký của các thành viên Tổ phát phiếu và 02 người chứng kiến việc kiểm phiếu.`,
+            { italic: true, spacingBefore: 140, spacingAfter: 200 }
+          ),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("ĐẠI DIỆN HỘ CHỨNG KIẾN", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                  new TableCell({
+                    width: { size: 50, type: WidthType.PERCENTAGE },
+                    borders: noBorder,
+                    children: [
+                      p("TỔ TRƯỞNG TỔ PHÁT PHIẾU", {
+                        align: AlignmentType.CENTER,
+                        bold: true,
+                        size: 24,
+                      }),
+                      p("(Ký, ghi rõ họ tên)", {
+                        align: AlignmentType.CENTER,
+                        italic: true,
+                        size: 22,
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  saveAs(blob, `Mau-04-Phat-phieu-lay-y-kien-${position}.docx`);
 }

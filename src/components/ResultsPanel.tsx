@@ -15,7 +15,11 @@ import {
   canExportMeetingReport,
   canExportPositionReport,
 } from "@/lib/permissions";
-import { exportMau02Docx, exportMau03Docx } from "@/lib/docx-export";
+import {
+  exportMau02Docx,
+  exportMau03Docx,
+  exportMau04Docx,
+} from "@/lib/docx-export";
 import { exportResultsExcel } from "@/lib/excel-results";
 
 interface ResultsPanelProps {
@@ -177,6 +181,15 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
               >
                 <Printer className="h-4 w-4" />
                 In biên bản Mẫu 02 (Word)
+              </button>
+              <button
+                type="button"
+                onClick={() => exportMau04Docx(config, activePos, result)}
+                className="inline-flex items-center gap-2 rounded-xl border border-sky-300/40 bg-sky-700/40 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-sky-700/60"
+                title="Biên bản kiểm phiếu phát phiếu lấy ý kiến hộ gia đình (Trường hợp 1)"
+              >
+                <Printer className="h-4 w-4" />
+                Mẫu 04
               </button>
             </>
           ) : (

@@ -1,6 +1,6 @@
 export type PositionType = "truong_thon" | "bttnd";
 
-export type VotingMethod = "bo_phieu_kin" | "gio_tay";
+export type VotingMethod = "bo_phieu_kin" | "gio_tay" | "phat_phieu_ho_gia_dinh";
 
 export type TallyMode = "ballot" | "manual";
 
@@ -159,6 +159,7 @@ export interface ManualTally {
   validBallots: number;
   invalidBallots: number;
   candidateVotes: Record<string, number>;
+  candidateDisagreedVotes?: Record<string, number>;
 }
 
 export interface ElectionState {
@@ -175,6 +176,8 @@ export interface CandidateResult {
   candidate: Candidate;
   votes: number;
   percentage: number;
+  disagreedVotes?: number;
+  disagreedPercentage?: number;
   meetsThreshold: boolean;
   isElected: boolean;
   rank: number;
