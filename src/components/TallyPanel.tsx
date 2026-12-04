@@ -156,15 +156,28 @@ export function TallyPanel({
     state.households
   );
 
+  const isApprovalMode = activePosition === "bttnd";
+
   const strikePreview = useMemo(
-    () => parseStrikeExpression(strikeInput, posCfg.candidates, result.quota),
-    [strikeInput, posCfg.candidates, result.quota]
+    () =>
+      parseStrikeExpression(
+        strikeInput,
+        posCfg.candidates,
+        result.quota,
+        isApprovalMode ? "approval" : "strike"
+      ),
+    [strikeInput, posCfg.candidates, result.quota, isApprovalMode]
   );
 
   const batchPreview = useMemo(
     () =>
-      parseStrikeExpression(batchStrikeInput, posCfg.candidates, result.quota),
-    [batchStrikeInput, posCfg.candidates, result.quota]
+      parseStrikeExpression(
+        batchStrikeInput,
+        posCfg.candidates,
+        result.quota,
+        isApprovalMode ? "approval" : "strike"
+      ),
+    [batchStrikeInput, posCfg.candidates, result.quota, isApprovalMode]
   );
 
   const pushNewBallots = useCallback(
@@ -202,6 +215,8 @@ export function TallyPanel({
       index: ballots.length + 1,
       position: activePosition,
       isValid: strikePreview.isValid,
+      voteChoice:
+        strikePreview.isValid && isApprovalMode ? "approval" : undefined,
       struckNumbers: strikePreview.struckNumbers,
       invalidReason: strikePreview.isValid
         ? undefined
@@ -222,6 +237,7 @@ export function TallyPanel({
     activePosition,
     ballots.length,
     invalidReason,
+    isApprovalMode,
     isLocked,
     pushNewBallots,
     result.issuedBallots,
@@ -532,6 +548,8 @@ export function TallyPanel({
           index: startIdx + i + 1,
           position: activePosition,
           isValid: batchPreview.isValid,
+          voteChoice:
+            batchPreview.isValid && isApprovalMode ? "approval" : undefined,
           struckNumbers: batchPreview.struckNumbers,
           invalidReason: batchPreview.isValid
             ? undefined
@@ -812,6 +830,8 @@ export function TallyPanel({
                 <Zap className="h-3.5 w-3.5" />
                 {isSingleCandidate
                   ? "Nhập Từng Phiếu (Đồng ý / Không đồng ý)"
+                  : isApprovalMode
+                  ? "Nhập Từng Phiếu (Đồng ý / Không đồng ý từng người)"
                   : "Nhập Từng Phiếu (Gạch tên nhanh)"}
               </button>
 
@@ -990,7 +1010,11 @@ export function TallyPanel({
                       setArmedConfirm(false);
                     }}
                     onKeyDown={handleStrikeKeyDown}
-                    placeholder="Gõ số bị gạch..."
+                    placeholder={
+                      isApprovalMode
+                        ? "Gõ STT Không đồng ý (VD: 3 7 15), trống = Đồng ý hết..."
+                        : "Gõ số bị gạch..."
+                    }
                     className={`min-w-0 w-full flex-1 rounded-xl border-2 px-4 py-2.5 font-mono text-base font-bold text-slate-900 focus:outline-none sm:w-auto ${
                       armedConfirm
                         ? "border-emerald-500 bg-emerald-50/40"
@@ -1030,23 +1054,67 @@ export function TallyPanel({
                   </span>
                 </div>
 
-                {/* Clickable candidate strike-out chips */}
+                {/* Quick select all / none for Ban TTND */}
+                {isApprovalMode && posCfg.candidates.length > 0 && (
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/50 px-3 py-2 text-[11px]">
+                    <span className="font-semibold text-purple-900">
+                      Thể lệ Ban TTND: Từng ứng viên chỉ chọn Đồng ý hoặc Không
+                      đồng ý (không gạch bỏ).
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArmedConfirm(false);
+                          setStrikeInput("");
+                          inputRef.current?.focus();
+                        }}
+                        className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-bold text-emerald-700 hover:bg-emerald-50"
+                      >
+                        ✓ Đồng ý tất cả
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArmedConfirm(false);
+                          setStrikeInput(
+                            posCfg.candidates.map((_, i) => i + 1).join(" ")
+                          );
+                          inputRef.current?.focus();
+                        }}
+                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-800 hover:bg-amber-50"
+                      >
+                        ✕ Không đồng ý tất cả
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Clickable candidate chips */}
                 <div className="mb-3 flex flex-wrap gap-2">
                   {posCfg.candidates.map((c, idx) => {
                     const num = idx + 1;
-                    const isStruck = strikePreview.struckNumbers.includes(num);
+                    const isDisagreedOrStruck =
+                      strikePreview.struckNumbers.includes(num);
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => toggleDigitInInput(num)}
                         className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                          isStruck
-                            ? "border-rose-300 bg-rose-50 text-rose-700 line-through"
+                          isDisagreedOrStruck
+                            ? isApprovalMode
+                              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                              : "border-rose-300 bg-rose-50 text-rose-700 line-through"
                             : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                         }`}
                       >
                         [{num}] {c.fullName}
+                        {isApprovalMode && (
+                          <span className="ml-1.5 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-bold">
+                            {isDisagreedOrStruck ? "✕ Không ĐY" : "✓ Đồng ý"}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1078,14 +1146,30 @@ export function TallyPanel({
                       </select>
                     </div>
                   ) : strikePreview.isValid ? (
-                    <span className="font-medium text-emerald-800">
-                      ✓ Hợp lệ — Bầu cho:{" "}
-                      <strong>
-                        {strikePreview.electedCandidates
-                          .map((c) => c.fullName)
-                          .join(", ")}
-                      </strong>
-                    </span>
+                    isApprovalMode ? (
+                      <span className="font-medium text-emerald-800">
+                        ✓ Hợp lệ — Đồng ý{" "}
+                        <strong>
+                          {strikePreview.electedCandidates.length}/
+                          {posCfg.candidates.length}
+                        </strong>{" "}
+                        ứng viên
+                        {strikePreview.struckNumbers.length > 0
+                          ? ` (Không đồng ý STT: ${strikePreview.struckNumbers.join(
+                              ", "
+                            )})`
+                          : " (Đồng ý toàn bộ danh sách)"}
+                      </span>
+                    ) : (
+                      <span className="font-medium text-emerald-800">
+                        ✓ Hợp lệ — Bầu cho:{" "}
+                        <strong>
+                          {strikePreview.electedCandidates
+                            .map((c) => c.fullName)
+                            .join(", ")}
+                        </strong>
+                      </span>
+                    )
                   ) : (
                     <span className="font-semibold text-rose-700">
                       ✕ Không hợp lệ (
@@ -1097,7 +1181,7 @@ export function TallyPanel({
                   )}
                 </div>
 
-                {/* Instructions matching screenshot */}
+                {/* Instructions */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600">
                   <div>
                     1. Nhập số{" "}
@@ -1111,18 +1195,35 @@ export function TallyPanel({
                     cho những phiếu không hợp lệ.
                   </div>
                   <div className="mt-1">
-                    2. Nhập liên tiếp các số thứ tự bị gạch → bấm{" "}
-                    <kbd className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-700">
-                      Enter 2 lần
-                    </kbd>
-                    .{" "}
-                    <span className="italic text-slate-400">
-                      (Ví dụ: gõ{" "}
-                      <code className="rounded bg-amber-100 px-1 text-amber-800">
-                        134
-                      </code>{" "}
-                      là ứng cử viên số 1, 3, 4 bị gạch phiếu)
-                    </span>
+                    {isApprovalMode ? (
+                      <>
+                        2. Bấm chọn trực tiếp hoặc gõ STT ứng viên{" "}
+                        <strong>Không đồng ý</strong> (cách nhau dấu cách, VD:{" "}
+                        <code className="rounded bg-amber-100 px-1 text-amber-800">
+                          3 7 15
+                        </code>
+                        ; để trống = Đồng ý tất cả) → bấm{" "}
+                        <kbd className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-700">
+                          Enter
+                        </kbd>
+                        .
+                      </>
+                    ) : (
+                      <>
+                        2. Nhập liên tiếp các số thứ tự bị gạch → bấm{" "}
+                        <kbd className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-700">
+                          Enter 2 lần
+                        </kbd>
+                        .{" "}
+                        <span className="italic text-slate-400">
+                          (Ví dụ: gõ{" "}
+                          <code className="rounded bg-amber-100 px-1 text-amber-800">
+                            134
+                          </code>{" "}
+                          là ứng cử viên số 1, 3, 4 bị gạch phiếu)
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
                   </>
@@ -1203,13 +1304,19 @@ export function TallyPanel({
                     ) : (
                       <div>
                         <label className="mb-1.5 block text-[11px] font-extrabold uppercase text-slate-700">
-                          Số thứ tự ứng viên bị gạch tên:
+                          {isApprovalMode
+                            ? "STT ứng viên KHÔNG ĐỒNG Ý (trống = Đồng ý tất cả):"
+                            : "Số thứ tự ứng viên bị gạch tên:"}
                         </label>
                         <input
                           type="text"
                           value={batchStrikeInput}
                           onChange={(e) => setBatchStrikeInput(e.target.value)}
-                          placeholder="VD: 2 4 (gạch số 2 và 4) hoặc 0 / e..."
+                          placeholder={
+                            isApprovalMode
+                              ? "VD: 3 7 15 (Không đồng ý 3,7,15), trống = Đồng ý hết..."
+                              : "VD: 2 4 (gạch số 2 và 4) hoặc 0 / e..."
+                          }
                           className="w-full rounded-xl border-2 border-rose-200 bg-white px-4 py-2.5 text-center font-mono text-base font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
                         />
                       </div>
@@ -1437,6 +1544,10 @@ export function TallyPanel({
                             ? b.invalidReason
                               ? INVALID_REASON_LABELS[b.invalidReason]
                               : "Không hợp lệ"
+                            : b.voteChoice === "approval" || isApprovalMode
+                            ? b.struckNumbers && b.struckNumbers.length > 0
+                              ? `Không ĐY: ${b.struckNumbers.join(",")}`
+                              : `Đồng ý tất cả (${b.selectedCandidateIds.length})`
                             : b.struckNumbers && b.struckNumbers.length > 0
                             ? `Gạch ${b.struckNumbers.join("")}`
                             : b.voteChoice === "dong_y"
@@ -1491,7 +1602,7 @@ export function TallyPanel({
               <input
                 type="number"
                 min={1}
-                max={11}
+                max={30}
                 disabled={
                   activePosition === "truong_thon" ||
                   !canTallyCurrent ||
@@ -1798,6 +1909,10 @@ export function TallyPanel({
                   ? b.invalidReason
                     ? INVALID_REASON_LABELS[b.invalidReason]
                     : "Không hợp lệ"
+                  : b.voteChoice === "approval" || isApprovalMode
+                  ? b.struckNumbers && b.struckNumbers.length > 0
+                    ? `Không đồng ý STT: ${b.struckNumbers.join(", ")} (Đồng ý ${b.selectedCandidateIds.length}/${posCfg.candidates.length})`
+                    : `Đồng ý tất cả (${b.selectedCandidateIds.length}/${posCfg.candidates.length})`
                   : b.struckNumbers && b.struckNumbers.length > 0
                   ? `Gạch: ${b.struckNumbers.join("")}`
                   : b.voteChoice === "dong_y"

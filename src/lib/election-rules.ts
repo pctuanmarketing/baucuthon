@@ -703,7 +703,8 @@ export interface StrikeParseResult {
 export function parseStrikeExpression(
   rawInput: string,
   candidates: Candidate[],
-  quota: number
+  quota: number,
+  ruleMode: "strike" | "approval" = "strike"
 ): StrikeParseResult {
   const raw = rawInput.trim().toLowerCase();
 
@@ -735,9 +736,9 @@ export function parseStrikeExpression(
       electedCandidates: [],
       isValid: false,
       inputError:
-        "Ký tự không hợp lệ. Chỉ nhập STT ứng cử viên bị gạch (1.." +
-        candidates.length +
-        ") hoặc nhập e / 0 cho phiếu hỏng.",
+        ruleMode === "approval"
+          ? `Ký tự không hợp lệ. Nhập STT ứng viên KHÔNG ĐỒNG Ý (1..${candidates.length}, cách nhau bởi dấu cách) hoặc e / 0 cho phiếu hỏng.`
+          : `Ký tự không hợp lệ. Chỉ nhập STT ứng cử viên bị gạch (1..${candidates.length}) hoặc nhập e / 0 cho phiếu hỏng.`,
     };
   }
 
@@ -768,6 +769,17 @@ export function parseStrikeExpression(
     (_, idx) => !struckSet.has(idx + 1)
   );
 
+  // Ban TTND (approval mode): voters choose Agree/Disagree per candidate without striking out;
+  // any number of agreed candidates (0..N) is valid unless the ballot itself is spoiled/invalid.
+  if (ruleMode === "approval") {
+    return {
+      mode: "strike",
+      struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
+      electedCandidates,
+      isValid: true,
+    };
+  }
+
   let isValid = true;
   let reason: InvalidReason | undefined;
 
@@ -786,6 +798,13 @@ export function parseStrikeExpression(
     isValid,
     reason,
   };
+}
+
+export function parseApprovalExpression(
+  rawInput: string,
+  candidates: Candidate[]
+): StrikeParseResult {
+  return parseStrikeExpression(rawInput, candidates, candidates.length, "approval");
 }
 
 export type CheckInLookupResult =

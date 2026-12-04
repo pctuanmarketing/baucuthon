@@ -449,7 +449,7 @@ export async function PATCH(
     if (position === "bttnd" && typeof body.quota === "number" && nextPositions.bttnd) {
       nextPositions.bttnd = {
         ...nextPositions.bttnd,
-        quota: Math.max(1, Math.min(11, Math.floor(body.quota))),
+        quota: Math.max(1, Math.min(30, Math.floor(body.quota))),
       };
     }
 

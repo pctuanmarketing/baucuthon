@@ -471,12 +471,12 @@ export function SetupPanel({
               <input
                 type="number"
                 min={1}
-                max={11}
+                max={30}
                 disabled={isTruongThon}
                 value={isTruongThon ? 1 : posCfg.quota}
                 onChange={(e) =>
                   updatePosition(activePos, {
-                    quota: Math.max(1, Number(e.target.value) || 1),
+                    quota: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
                   })
                 }
                 className="w-full rounded-xl border-2 border-sky-300 bg-white px-3.5 py-2 text-base font-extrabold text-slate-900 focus:outline-none disabled:border-slate-200 disabled:bg-slate-50"

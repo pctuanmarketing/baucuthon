@@ -4,6 +4,7 @@ import {
   computePositionResult,
   createDefaultElectionState,
   evaluateElectionSchedule,
+  parseApprovalExpression,
   parseStrikeExpression,
   resolveCheckInQuery,
   validatePersonnelConflict,
@@ -465,5 +466,47 @@ describe("resolveCheckInQuery", () => {
 
   it("reports not_found for unknown text", () => {
     expect(resolveCheckInQuery("XYZ-999", households).status).toBe("not_found");
+  });
+});
+
+describe("parseApprovalExpression (Ban Thanh tra nhân dân - 15 ứng viên)", () => {
+  const fifteenCandidates = Array.from({ length: 15 }, (_, idx) => ({
+    id: `ttnd-${idx + 1}`,
+    fullName: `Đại diện Thôn ${idx + 1}`,
+    birthYear: "1980",
+    gender: "Nam" as const,
+    residence: `Thôn ${idx + 1}`,
+  }));
+
+  it("allows agreeing with all 15 candidates when input is empty", () => {
+    const res = parseApprovalExpression("", fifteenCandidates);
+    expect(res.mode).toBe("strike");
+    expect(res.isValid).toBe(true);
+    expect(res.struckNumbers).toEqual([]);
+    expect(res.electedCandidates).toHaveLength(15);
+  });
+
+  it("marks specified candidates as Disagreed without striking/invalidating the ballot", () => {
+    const res = parseApprovalExpression("3 7 15", fifteenCandidates);
+    expect(res.isValid).toBe(true);
+    expect(res.struckNumbers).toEqual([3, 7, 15]);
+    expect(res.electedCandidates).toHaveLength(12);
+    expect(res.electedCandidates.some((c) => c.id === "ttnd-3")).toBe(false);
+    expect(res.electedCandidates.some((c) => c.id === "ttnd-15")).toBe(false);
+  });
+
+  it("still marks ballot valid if voter disagrees with all candidates", () => {
+    const allDisagree = Array.from({ length: 15 }, (_, i) => i + 1).join(" ");
+    const res = parseApprovalExpression(allDisagree, fifteenCandidates);
+    expect(res.isValid).toBe(true);
+    expect(res.electedCandidates).toHaveLength(0);
+  });
+
+  it("marks e or 0 as invalid manual ballot and rejects STT > 15", () => {
+    expect(parseApprovalExpression("e", fifteenCandidates).isValid).toBe(false);
+    expect(parseApprovalExpression("0", fifteenCandidates).isValid).toBe(false);
+    const badIdx = parseApprovalExpression("16", fifteenCandidates);
+    expect(badIdx.mode).toBe("syntax_error");
+    expect(badIdx.inputError).toContain("15");
   });
 });

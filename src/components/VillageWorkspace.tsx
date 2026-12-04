@@ -639,7 +639,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
         position === "bttnd" && typeof patch.quota === "number"
           ? {
               ...prev.config.positions.bttnd,
-              quota: Math.max(1, Math.min(11, Math.floor(patch.quota))),
+              quota: Math.max(1, Math.min(30, Math.floor(patch.quota))),
             }
           : prev.config.positions[position];
 

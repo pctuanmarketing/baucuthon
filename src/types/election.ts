@@ -143,7 +143,7 @@ export interface BallotRecord {
   index: number;
   position: PositionType;
   isValid: boolean;
-  voteChoice?: "dong_y" | "khong_dong_y";
+  voteChoice?: "dong_y" | "khong_dong_y" | "approval";
   struckNumbers?: number[];
   invalidReason?: InvalidReason;
   selectedCandidateIds: string[];
