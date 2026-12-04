@@ -947,3 +947,67 @@ export function resolveCheckInQuery(
 
   return { status: "not_found", query: raw };
 }
+
+export interface ResolvedPersonnelSummary {
+  headOfCommittee: string;
+  tallyHead: string;
+  secretary: string;
+  tallyMembers: Array<{ fullName: string; role: string; phone?: string }>;
+  witnesses: Array<{ fullName: string; role?: string; phone?: string }>;
+}
+
+/**
+ * Tự động tổng hợp Ban kiểm phiếu và Đại diện hộ chứng kiến từ dữ liệu cấu trúc
+ * (committeeMembers / witnessMembers) và fallback về danh sách chuỗi cũ nếu chưa có.
+ */
+export function resolveCommitteeAndWitnesses(
+  config: ElectionConfig
+): ResolvedPersonnelSummary {
+  const structuredCommittee = (config.committeeMembers ?? []).filter((m) =>
+    m.fullName.trim()
+  );
+  const tallyMembers: ResolvedPersonnelSummary["tallyMembers"] =
+    structuredCommittee.length > 0
+      ? structuredCommittee.map((m) => ({
+          fullName: m.fullName.trim(),
+          role: m.role,
+          phone: m.phone?.trim() || undefined,
+        }))
+      : (config.tallyMembers ?? [])
+          .filter((name) => name.trim())
+          .map((name, idx) => ({
+            fullName: name.trim(),
+            role: idx === 0 ? "Tổ trưởng" : idx === 1 ? "Thư ký" : "Ủy viên",
+          }));
+
+  const headFromCommittee = tallyMembers.find((m) => m.role === "Tổ trưởng");
+  const tallyHeadFromCommittee = tallyMembers.find(
+    (m) => m.role === "Trưởng ban kiểm phiếu"
+  );
+  const secFromCommittee = tallyMembers.find((m) => m.role === "Thư ký");
+
+  const structuredWitnesses = (config.witnessMembers ?? []).filter((w) =>
+    w.fullName.trim()
+  );
+  const witnesses: ResolvedPersonnelSummary["witnesses"] =
+    structuredWitnesses.length > 0
+      ? structuredWitnesses.map((w) => ({
+          fullName: w.fullName.trim(),
+          role: w.role?.trim() || undefined,
+          phone: w.phone?.trim() || undefined,
+        }))
+      : (config.witnesses ?? [])
+          .filter((name) => name.trim())
+          .map((name) => ({ fullName: name.trim() }));
+
+  const headOfCommittee =
+    headFromCommittee?.fullName || config.headOfCommittee?.trim() || "...";
+
+  return {
+    headOfCommittee,
+    tallyHead: tallyHeadFromCommittee?.fullName || headOfCommittee,
+    secretary: secFromCommittee?.fullName || config.secretary?.trim() || "...",
+    tallyMembers,
+    witnesses,
+  };
+}

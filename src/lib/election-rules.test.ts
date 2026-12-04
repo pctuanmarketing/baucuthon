@@ -8,6 +8,7 @@ import {
   parseApprovalExpression,
   parseStrikeExpression,
   resolveCheckInQuery,
+  resolveCommitteeAndWitnesses,
   validatePersonnelConflict,
   validateTallyNumbers,
 } from "./election-rules";
@@ -539,5 +540,30 @@ describe("parseApprovalExpression (Ban Thanh tra nhân dân - 15 ứng viên)", 
     expect(tally.candidateDisagreedVotes?.["ttnd-3"]).toBe(1);
     expect(tally.candidateDisagreedVotes?.["ttnd-7"]).toBe(1);
     expect(tally.candidateDisagreedVotes?.["ttnd-5"]).toBe(0);
+  });
+});
+
+describe("resolveCommitteeAndWitnesses", () => {
+  it("prefers structured committeeMembers and witnessMembers over legacy arrays", () => {
+    const state = createDefaultElectionState();
+    state.config.committeeMembers = [
+      { id: "c1", fullName: "Nguyễn Văn A", role: "Tổ trưởng", phone: "0901" },
+      { id: "c2", fullName: "Trần Thị B", role: "Thư ký" },
+    ];
+    state.config.witnessMembers = [
+      { id: "w1", fullName: "Lê Văn C", role: "Đại diện hộ Tổ 1" },
+      { id: "w2", fullName: "Phạm Thị D", role: "Đại diện hộ Tổ 2" },
+    ];
+    state.config.tallyMembers = ["Tên cũ"];
+    state.config.witnesses = ["Chứng kiến cũ"];
+
+    const resolved = resolveCommitteeAndWitnesses(state.config);
+    expect(resolved.headOfCommittee).toBe("Nguyễn Văn A");
+    expect(resolved.secretary).toBe("Trần Thị B");
+    expect(resolved.tallyMembers).toHaveLength(2);
+    expect(resolved.witnesses[0]).toEqual({
+      fullName: "Lê Văn C",
+      role: "Đại diện hộ Tổ 1",
+    });
   });
 });

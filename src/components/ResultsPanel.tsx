@@ -7,10 +7,15 @@ import {
   Clock,
   FileSpreadsheet,
   Printer,
+  ShieldCheck,
   Trophy,
+  Users,
 } from "lucide-react";
 import { ElectionState, PositionType, SystemUser } from "@/types/election";
-import { computePositionResult } from "@/lib/election-rules";
+import {
+  computePositionResult,
+  resolveCommitteeAndWitnesses,
+} from "@/lib/election-rules";
 import {
   canExportMeetingReport,
   canExportPositionReport,
@@ -53,6 +58,17 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
   const ballots = state.ballots[activePos];
   const tallyMode = state.tallyMode[activePos];
   const candidates = config.positions[activePos].candidates;
+  const personnel = resolveCommitteeAndWitnesses(config);
+  const effectiveConfig = useMemo(() => {
+    if (state.households.length > 0 && config.syncFromRoster) {
+      return {
+        ...config,
+        totalHouseholds: state.households.length,
+        attendingHouseholds: state.households.filter((h) => h.checkedIn).length,
+      };
+    }
+    return config;
+  }, [config, state.households]);
 
   // Competition ranking (1, 1, 3, 4...)
   const rankedRows = useMemo(() => {
@@ -168,7 +184,7 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
             <>
               <button
                 type="button"
-                onClick={() => exportResultsExcel(config, activePos, result)}
+                onClick={() => exportResultsExcel(effectiveConfig, activePos, result)}
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
               >
                 <FileSpreadsheet className="h-4 w-4" />
@@ -176,7 +192,7 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
               </button>
               <button
                 type="button"
-                onClick={() => exportMau02Docx(config, activePos, result)}
+                onClick={() => exportMau02Docx(effectiveConfig, activePos, result)}
                 className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-sky-600"
               >
                 <Printer className="h-4 w-4" />
@@ -184,7 +200,7 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
               </button>
               <button
                 type="button"
-                onClick={() => exportMau04Docx(config, activePos, result)}
+                onClick={() => exportMau04Docx(effectiveConfig, activePos, result)}
                 className="inline-flex items-center gap-2 rounded-xl border border-sky-300/40 bg-sky-700/40 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-sky-700/60"
                 title="Biên bản kiểm phiếu phát phiếu lấy ý kiến hộ gia đình (Trường hợp 1)"
               >
@@ -200,7 +216,7 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
           {canExportMeetingReport(currentUser) && (
             <button
               type="button"
-              onClick={() => exportMau03Docx(config, ttResult, bttndResult)}
+              onClick={() => exportMau03Docx(effectiveConfig, ttResult, bttndResult)}
               className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-white/20"
             >
               <Printer className="h-4 w-4" />
@@ -414,6 +430,71 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Auto-synced Committee & Witnesses Preview for Official Reports */}
+      <div className="grid gap-5 md:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-slate-900">
+            <ShieldCheck className="h-4 w-4 text-blue-600" />
+            Ban kiểm phiếu / Tổ bầu cử ({personnel.tallyMembers.length} thành viên)
+          </h3>
+          {personnel.tallyMembers.length > 0 ? (
+            <ul className="space-y-1.5 text-xs text-slate-700">
+              {personnel.tallyMembers.map((m, i) => (
+                <li
+                  key={`${m.fullName}-${i}`}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-1.5"
+                >
+                  <span className="font-bold text-slate-900">
+                    {i + 1}. {m.fullName}
+                  </span>
+                  <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                    {m.role}
+                    {m.phone ? ` • ${m.phone}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-3 text-xs text-amber-800">
+              Chưa cập nhật danh sách Ban kiểm phiếu tại mục Dữ liệu bầu cử.
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-slate-900">
+            <Users className="h-4 w-4 text-emerald-600" />
+            Đại diện hộ chứng kiến ({personnel.witnesses.length} người)
+          </h3>
+          {personnel.witnesses.length > 0 ? (
+            <ul className="space-y-1.5 text-xs text-slate-700">
+              {personnel.witnesses.map((w, i) => (
+                <li
+                  key={`${w.fullName}-${i}`}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-1.5"
+                >
+                  <span className="font-bold text-slate-900">
+                    {i + 1}. {w.fullName}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {w.role || "Đại diện hộ gia đình"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-3 text-xs text-amber-800">
+              Chưa cập nhật đại diện hộ chứng kiến tại mục Dữ liệu bầu cử.
+            </div>
+          )}
+          {personnel.witnesses.length > 0 && personnel.witnesses.length < 2 && (
+            <p className="mt-2 text-[11px] font-semibold text-amber-700">
+              ⚠ Quy định cần tối thiểu 02 đại diện hộ gia đình chứng kiến kiểm phiếu.
+            </p>
+          )}
         </div>
       </div>
     </div>

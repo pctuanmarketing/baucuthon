@@ -16,6 +16,7 @@ import {
   PositionResult,
   PositionType,
 } from "@/types/election";
+import { resolveCommitteeAndWitnesses } from "@/lib/election-rules";
 
 const FONT = "Times New Roman";
 
@@ -150,6 +151,7 @@ export async function exportMau02Docx(
   position: PositionType,
   result: PositionResult
 ) {
+  const personnel = resolveCommitteeAndWitnesses(config);
   const posTitle =
     position === "truong_thon"
       ? `BẦU TRƯỞNG THÔN (${config.village.toUpperCase()})`
@@ -233,15 +235,25 @@ export async function exportMau02Docx(
           p(
             `Ban kiểm phiếu được cuộc họp cộng đồng dân cư bầu ra gồm các ông/bà có tên sau:`
           ),
-          ...config.tallyMembers
-            .filter((m) => m.trim())
-            .map((m, i) =>
-              p(`   ${i + 1}. Ông/Bà: ${m}${i === 0 ? " - Trưởng ban" : " - Thành viên"}`)
-            ),
+          ...(personnel.tallyMembers.length > 0
+            ? personnel.tallyMembers.map((m, i) =>
+                p(
+                  `   ${i + 1}. Ông/Bà: ${m.fullName} - ${m.role}${
+                    m.phone ? ` (SĐT: ${m.phone})` : ""
+                  }`
+                )
+              )
+            : [p(`   1. Ông/Bà: ${personnel.tallyHead} - Trưởng ban`)]),
           p(`Với sự chứng kiến của đại diện hộ gia đình trong thôn/tổ dân phố:`),
-          ...config.witnesses
-            .filter((w) => w.trim())
-            .map((w, i) => p(`   ${i + 1}. Ông/Bà: ${w} - Đại diện hộ gia đình`)),
+          ...(personnel.witnesses.length > 0
+            ? personnel.witnesses.map((w, i) =>
+                p(
+                  `   ${i + 1}. Ông/Bà: ${w.fullName}${
+                    w.role ? ` - ${w.role}` : " - Đại diện hộ gia đình"
+                  }`
+                )
+              )
+            : [p(`   (Chưa cập nhật đại diện hộ gia đình chứng kiến)`)]),
           p(`Đã tiến hành kiểm phiếu và lập biên bản với kết quả cụ thể như sau:`, {
             spacingBefore: 120,
           }),
@@ -350,6 +362,7 @@ export async function exportMau03Docx(
   truongThonResult: PositionResult | null,
   bttndResult: PositionResult | null
 ) {
+  const personnel = resolveCommitteeAndWitnesses(config);
   const noBorder = {
     top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
     bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
@@ -399,8 +412,8 @@ export async function exportMau03Docx(
             }.`
           ),
           p(`2. Thành phần tham dự:`),
-          p(`   - Chủ trì cuộc họp (Tổ trưởng Tổ bầu cử): Ông/Bà ${config.headOfCommittee}.`),
-          p(`   - Thư ký cuộc họp: Ông/Bà ${config.secretary}.`),
+          p(`   - Chủ trì cuộc họp (Tổ trưởng Tổ bầu cử): Ông/Bà ${personnel.headOfCommittee}.`),
+          p(`   - Thư ký cuộc họp: Ông/Bà ${personnel.secretary}.`),
           p(
             `   - Đại diện hộ gia đình: Có mặt ${config.attendingHouseholds}/${config.totalHouseholds} hộ (vắng ${Math.max(
               0,
@@ -415,11 +428,17 @@ export async function exportMau03Docx(
             `   - Hội nghị thảo luận, thống nhất danh sách ứng cử viên và hình thức bầu cử.`
           ),
           p(
-            `   - Hội nghị bầu Ban kiểm phiếu (${config.tallyMembers
-              .filter((m) => m.trim())
-              .join(", ")}) và cử đại diện hộ gia đình chứng kiến kiểm phiếu (${config.witnesses
-              .filter((w) => w.trim())
-              .join(", ")}).`
+            `   - Hội nghị bầu Ban kiểm phiếu (${
+              personnel.tallyMembers.length > 0
+                ? personnel.tallyMembers
+                    .map((m) => `${m.fullName} (${m.role})`)
+                    .join(", ")
+                : personnel.headOfCommittee
+            }) và cử đại diện hộ gia đình chứng kiến kiểm phiếu (${
+              personnel.witnesses.length > 0
+                ? personnel.witnesses.map((w) => w.fullName).join(", ")
+                : "chưa cập nhật"
+            }).`
           ),
           p(`4. Kết quả bầu cử:`, { bold: true, spacingBefore: 100 }),
           ...(truongThonResult
@@ -503,6 +522,7 @@ export async function exportMau04Docx(
   position: PositionType,
   result: PositionResult
 ) {
+  const personnel = resolveCommitteeAndWitnesses(config);
   const posTitle =
     position === "truong_thon"
       ? "lấy ý kiến hộ gia đình bầu Trưởng thôn / Tổ trưởng TDP"
@@ -570,15 +590,25 @@ export async function exportMau04Docx(
             `Hôm nay, vào hồi ... giờ ... phút, ngày ${config.electionDate}, tại ${config.location}, ${config.village}, ${config.commune}, Tổ phát phiếu tiến hành kiểm phiếu lấy ý kiến hộ gia đình.`
           ),
           p(`Tổ phát phiếu lấy ý kiến hộ gia đình gồm các ông (bà):`),
-          ...config.tallyMembers
-            .filter((m) => m.trim())
-            .map((m, i) =>
-              p(`   ${i + 1}. Ông (bà): ${m}${i === 0 ? " - Tổ trưởng" : " - Thành viên"}`)
-            ),
+          ...(personnel.tallyMembers.length > 0
+            ? personnel.tallyMembers.map((m, i) =>
+                p(
+                  `   ${i + 1}. Ông (bà): ${m.fullName} - ${m.role}${
+                    m.phone ? ` (SĐT: ${m.phone})` : ""
+                  }`
+                )
+              )
+            : [p(`   1. Ông (bà): ${personnel.tallyHead} - Tổ trưởng`)]),
           p(`Đại diện hộ gia đình chứng kiến việc kiểm phiếu gồm:`),
-          ...config.witnesses
-            .filter((w) => w.trim())
-            .map((w, i) => p(`   ${i + 1}. Ông (bà): ${w}`)),
+          ...(personnel.witnesses.length > 0
+            ? personnel.witnesses.map((w, i) =>
+                p(
+                  `   ${i + 1}. Ông (bà): ${w.fullName}${
+                    w.role ? ` (${w.role})` : ""
+                  }`
+                )
+              )
+            : [p(`   (Chưa cập nhật đại diện hộ gia đình chứng kiến)`)]),
           p(`Kết quả kiểm phiếu lấy ý kiến hộ gia đình như sau:`, {
             bold: true,
             spacingBefore: 120,
