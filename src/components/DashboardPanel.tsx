@@ -33,6 +33,7 @@ import {
   validatePersonnelConflict,
 } from "@/lib/election-rules";
 import { canChangePhase } from "@/lib/permissions";
+import { normalizeGroupName } from "@/lib/excel-households";
 import { HouseholdProgressCard } from "@/components/HouseholdProgressCard";
 
 interface DashboardPanelProps {
@@ -149,30 +150,37 @@ export function DashboardPanel({
   const groupStats = useMemo(() => {
     const map = new Map<string, { total: number; checkedIn: number }>();
     for (const h of households) {
-      const g = h.group || "Khác";
+      const g = normalizeGroupName(h.group, h.residence);
       const cur = map.get(g) ?? { total: 0, checkedIn: 0 };
       cur.total += 1;
       if (h.checkedIn) cur.checkedIn += 1;
       map.set(g, cur);
     }
     return Array.from(map.entries())
-      .sort((a, b) => a[0].localeCompare(b[0], "vi"))
-      .map(([name, stats]) => ({
-        name,
-        ...stats,
-        unchecked: stats.total - stats.checkedIn,
-        pct:
-          stats.total > 0
-            ? Math.round((stats.checkedIn / stats.total) * 100)
-            : 0,
-      }));
+      .sort((a, b) => {
+        if (a[0] === "Chưa phân tổ") return 1;
+        if (b[0] === "Chưa phân tổ") return -1;
+        return a[0].localeCompare(b[0], "vi", { numeric: true });
+      })
+      .map(([name, stats]) => {
+        const pctNum =
+          stats.total > 0 ? (stats.checkedIn / stats.total) * 100 : 0;
+        return {
+          name,
+          ...stats,
+          unchecked: stats.total - stats.checkedIn,
+          pct: Math.round(pctNum),
+          pctText: pctNum.toFixed(1),
+          meetsQuorum: stats.checkedIn > stats.total / 2,
+        };
+      });
   }, [households]);
 
   const selectedGroupVoters = useMemo(() => {
     if (!selectedGroup) return [];
     const q = groupSearch.trim().toLowerCase();
     return households.filter((h) => {
-      const g = h.group || "Khác";
+      const g = normalizeGroupName(h.group, h.residence);
       if (g !== selectedGroup) return false;
       if (groupFilterTab === "unchecked" && h.checkedIn) return false;
       if (groupFilterTab === "checked" && !h.checkedIn) return false;
@@ -189,7 +197,7 @@ export function DashboardPanel({
   const selectedGroupTotals = useMemo(() => {
     if (!selectedGroup) return { total: 0, checkedIn: 0, unchecked: 0 };
     const inGroup = households.filter(
-      (h) => (h.group || "Khác") === selectedGroup
+      (h) => normalizeGroupName(h.group, h.residence) === selectedGroup
     );
     const checkedIn = inGroup.filter((h) => h.checkedIn).length;
     return {
@@ -415,18 +423,44 @@ export function DashboardPanel({
 
           {/* Group-by-Group Attendance Breakdown */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-slate-900">
                 <MapPin className="h-4 w-4 text-blue-600" />
-                Tỷ lệ tham dự theo từng Tổ dân cư
+                Tỷ lệ tham dự theo từng Tổ dân cư ({groupStats.length} tổ)
               </h3>
-              <button
-                type="button"
-                onClick={() => onNavigate("households")}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-              >
-                Điểm danh hộ <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-3">
+                {groupStats.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rows = groupStats.map((g, i) => ({
+                        STT: i + 1,
+                        "Tổ dân cư": g.name,
+                        "Tổng số hộ (N)": g.total,
+                        "Đã đi bỏ phiếu (M)": g.checkedIn,
+                        "Chưa đi bỏ phiếu": g.unchecked,
+                        "Tỷ lệ (%)": `${g.pctText}%`,
+                        "Đạt >50%": g.meetsQuorum ? "Đạt" : "Chưa đạt",
+                      }));
+                      const ws = XLSX.utils.json_to_sheet(rows);
+                      const wb = XLSX.utils.book_new();
+                      XLSX.utils.book_append_sheet(wb, ws, "TyLeTheoTo");
+                      XLSX.writeFile(wb, "ty-le-tham-du-theo-to.xlsx");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Xuất Excel theo Tổ
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate("households")}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  Điểm danh hộ <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {groupStats.length > 0 ? (
@@ -441,12 +475,19 @@ export function DashboardPanel({
                       setGroupSearch("");
                       setCopiedGroup(false);
                     }}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
                   >
-                    <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-800">
-                      <span className="text-[#0F2C59]">{g.name}</span>
-                      <span className="text-blue-700">
-                        {g.checkedIn}/{g.total} ({g.pct}%)
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold text-slate-800">
+                      <span className="flex items-center gap-1.5 text-[#0F2C59]">
+                        {g.name}
+                        {g.meetsQuorum && (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800">
+                            &gt;50%
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-mono text-blue-700">
+                        {g.checkedIn}/{g.total} ({g.pctText}%)
                       </span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -467,7 +508,7 @@ export function DashboardPanel({
                         Chưa đi: {g.unchecked}
                       </span>
                       <span className="font-semibold text-blue-700">
-                        Xem DS →
+                        Đôn đốc →
                       </span>
                     </div>
                   </button>
@@ -698,7 +739,9 @@ export function DashboardPanel({
                   type="button"
                   onClick={() => {
                     const uncheckedList = households.filter(
-                      (h) => (h.group || "Khác") === selectedGroup && !h.checkedIn
+                      (h) =>
+                        normalizeGroupName(h.group, h.residence) ===
+                          selectedGroup && !h.checkedIn
                     );
                     const lines = [
                       `DANH SÁCH CỬ TRI CHƯA BỎ PHIẾU (${selectedGroup} - ${uncheckedList.length} hộ):`,
@@ -731,7 +774,9 @@ export function DashboardPanel({
                   type="button"
                   onClick={() => {
                     const uncheckedList = households.filter(
-                      (h) => (h.group || "Khác") === selectedGroup && !h.checkedIn
+                      (h) =>
+                        normalizeGroupName(h.group, h.residence) ===
+                          selectedGroup && !h.checkedIn
                     );
                     const rows = uncheckedList.map((h, i) => ({
                       STT: i + 1,

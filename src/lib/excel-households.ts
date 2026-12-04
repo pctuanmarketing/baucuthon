@@ -10,6 +10,28 @@ export function maskCccd(cccd?: string): string {
   return `${start}${"*".repeat(Math.max(3, clean.length - 6))}${end}`;
 }
 
+export function normalizeGroupName(
+  rawGroup?: string,
+  residence?: string
+): string {
+  const raw = (rawGroup || "").trim();
+  const source = raw || (residence || "").trim();
+  if (!source) return "Chưa phân tổ";
+
+  // Match patterns like "Tổ 1", "Tổ 01", "to 2", "Tổ dân cư số 3", "Tổ số 4"
+  const toMatch = source.match(
+    /tổ(?:\s+dân\s+cư|\s+dân\s+phố)?(?:\s+số)?\s*0*(\d+)/i
+  );
+  if (toMatch?.[1]) {
+    return `Tổ ${Number(toMatch[1])}`;
+  }
+
+  if (raw) {
+    return raw.replace(/\s+/g, " ");
+  }
+
+  return "Chưa phân tổ";
+}
 function normalizeHeader(h: string): string {
   return h
     .toLowerCase()
@@ -113,15 +135,10 @@ export async function parseHouseholdsFromExcel(
         ""
     ).trim();
 
-    let group = String(
+    const rawGroup = String(
       mapped["to"] ?? mapped["thonto"] ?? mapped["todancu"] ?? ""
     ).trim();
-
-    if (!group && residence) {
-      const m = residence.match(/tổ\s*\d+/i);
-      if (m) group = m[0];
-    }
-    if (!group) group = "Tổ 1";
+    const group = normalizeGroupName(rawGroup, residence);
 
     const eligibleTruongThon = parseBoolFlag(
       mapped["truongthon"] ?? mapped["bautruongthon"],
