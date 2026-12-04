@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
-  Bell,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -61,6 +60,8 @@ import { SystemPanel } from "@/components/SystemPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
 import { HelpPanel } from "@/components/HelpPanel";
 import { LandingGate } from "@/components/LandingGate";
+import { NotificationBell } from "@/components/NotificationBell";
+import { buildVillageNotifications } from "@/lib/notifications";
 
 const NAV_TITLES: Record<AppNavKey, { title: string; subtitle: string }> = {
   dashboard: {
@@ -666,8 +667,14 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   }
 
   const currentUser: SystemUser = loggedInUser;
-  const totalVotesCount =
-    state.ballots.truong_thon.length + state.ballots.bttnd.length;
+  const notifications = buildVillageNotifications({
+    state,
+    currentUser,
+    checkInSyncError: syncErrorMsg,
+    ballotSyncError: ballotSyncErrorMsg,
+    checkInPendingCount: syncPendingCount,
+    ballotPendingCount: ballotSyncPendingCount,
+  });
   const pageMeta = NAV_TITLES[activeNav];
   const presentHref = `/present?village=${encodeURIComponent(village.slug)}`;
 
@@ -955,23 +962,16 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
               <span>{clock || "--:--"}</span>
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                setActiveNav(
-                  canAccessNav(currentUser, "tally") ? "tally" : "results"
-                )
-              }
-              className="relative rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50"
-              title="Tổng số phiếu đã kiểm"
-            >
-              <Bell className="h-4 w-4" />
-              {totalVotesCount > 0 && (
-                <span className="absolute -top-1 -right-1 rounded-full bg-rose-600 px-1.5 text-[9px] font-bold text-white">
-                  {totalVotesCount}
-                </span>
-              )}
-            </button>
+            <NotificationBell
+              key={village.id}
+              villageId={village.id}
+              notifications={notifications}
+              onBeforeOpen={() => {
+                setShowUserMenu(false);
+                setShowQuickMenu(false);
+              }}
+              onNavigate={(nav) => setActiveNav(nav)}
+            />
 
             <a
               href={presentHref}
