@@ -166,8 +166,9 @@ describe("RBAC permissions matrix", () => {
     expect(canAccessNav(managerUser, "documents")).toBe(true);
     expect(canAccessNav(editorTT, "documents")).toBe(true);
     expect(canAccessNav(editorBttnd, "documents")).toBe(true);
-    expect(
-      canAccessNav({ ...adminUser, id: "u-v", role: "VIEWER" }, "documents")
-    ).toBe(false);
+    const viewer = { ...adminUser, id: "u-v", role: "VIEWER" as const };
+    expect(canAccessNav(viewer, "documents")).toBe(false);
+    expect(canAccessNav(viewer, "guide")).toBe(true);
+    expect(canAccessNav(adminUser, "guide")).toBe(true);
   });
 });

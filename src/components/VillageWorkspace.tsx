@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
+  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -63,6 +64,7 @@ import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
 import { HelpPanel } from "@/components/HelpPanel";
+import { ElectionGuidePanel } from "@/components/ElectionGuidePanel";
 import { LandingGate } from "@/components/LandingGate";
 import { NotificationBell } from "@/components/NotificationBell";
 import { buildVillageNotifications } from "@/lib/notifications";
@@ -91,6 +93,10 @@ const NAV_TITLES: Record<AppNavKey, { title: string; subtitle: string }> = {
   documents: {
     title: "Hồ sơ & Văn bản",
     subtitle: "Tự động điền & xuất toàn bộ biểu mẫu, phiếu bầu, biên bản (.docx)",
+  },
+  guide: {
+    title: "Hướng dẫn Bầu cử & Kiểm phiếu",
+    subtitle: "Quy trình hội nghị, thể lệ ghi phiếu, công thức >50% & phím tắt",
   },
   system: {
     title: "Quản trị hệ thống",
@@ -838,6 +844,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       label: "Hồ sơ & Văn bản",
       icon: FileText,
     },
+    {
+      key: "guide" as AppNavKey,
+      label: "Hướng dẫn Bầu cử",
+      icon: BookOpen,
+    },
   ].filter((item) => canAccessNav(currentUser, item.key));
 
   return (
@@ -1103,6 +1114,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                   key: "documents" as AppNavKey,
                   label: "Hồ sơ & Văn bản",
                   icon: FileText,
+                },
+                {
+                  key: "guide" as AppNavKey,
+                  label: "Hướng dẫn Bầu cử",
+                  icon: BookOpen,
                 },
               ]
                 .filter((item) => canAccessNav(currentUser, item.key))
@@ -1403,7 +1419,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           {state.config.systemLocked &&
             activeNav !== "system" &&
             activeNav !== "results" &&
-            activeNav !== "documents" && (
+            activeNav !== "documents" &&
+            activeNav !== "guide" && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
                 <span className="flex items-center gap-2">
                   <Lock className="h-4 w-4 text-rose-600" />
@@ -1435,7 +1452,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
               state.config.systemLocked &&
               activeNav !== "system" &&
               activeNav !== "results" &&
-              activeNav !== "documents"
+              activeNav !== "documents" &&
+              activeNav !== "guide"
                 ? "pointer-events-none select-none opacity-65"
                 : ""
             }
@@ -1508,6 +1526,12 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           )}
           {activeNav === "help" && (
             <HelpPanel onNavigate={(nav) => setActiveNav(nav)} />
+          )}
+          {activeNav === "guide" && (
+            <ElectionGuidePanel
+              state={state}
+              onNavigate={(nav) => setActiveNav(nav)}
+            />
           )}
           {activeNav === "system" && canAccessNav(currentUser, "system") && (
             <SystemPanel

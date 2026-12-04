@@ -12,6 +12,7 @@ export type AppNavKey =
   | "tally"
   | "results"
   | "documents"
+  | "guide"
   | "system"
   | "profile"
   | "help";
@@ -73,6 +74,7 @@ export function canAccessNav(user: SystemUser, nav: AppNavKey): boolean {
     case "dashboard":
     case "households":
     case "results":
+    case "guide":
     case "profile":
     case "help":
       return true;
