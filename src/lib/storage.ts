@@ -617,7 +617,8 @@ export async function updateManualTallyApi(
 
 export async function saveElectionState(
   state: ElectionState,
-  villageId?: string
+  villageId?: string,
+  options?: { syncBallots?: boolean }
 ): Promise<void> {
   if (typeof window === "undefined") return;
   const targetId = villageId || getActiveVillageId();
@@ -634,7 +635,10 @@ export async function saveElectionState(
     void fetch(`/api/villages/${targetId}/state`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        ...(options?.syncBallots ? { syncBallots: true } : {}),
+      }),
     }).catch(() => {});
   }
 }

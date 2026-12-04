@@ -231,7 +231,9 @@ export async function PUT(
   if (!guard.ok) return guard.response;
   const { admin, user } = guard;
 
-  const state = (await req.json()) as ElectionState;
+  const state = (await req.json()) as ElectionState & {
+    syncBallots?: boolean;
+  };
   const { config } = state;
 
   // Enforce systemLocked guard at server layer
@@ -342,8 +344,9 @@ export async function PUT(
     }
   }
 
-  // Persist ballots scoped by role & scope
-  if (state.ballots) {
+  // Persist ballots ONLY when explicitly requested (e.g. JSON import or full reset)
+  // Regular tally operations use dedicated /api/villages/[villageId]/ballots endpoints.
+  if (state.syncBallots === true && state.ballots) {
     for (const pos of ["truong_thon", "bttnd"] as const) {
       const canEditPos =
         isAdminOrManager ||
