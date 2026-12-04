@@ -11,6 +11,7 @@ export type AppNavKey =
   | "households"
   | "tally"
   | "results"
+  | "documents"
   | "system"
   | "profile"
   | "help";
@@ -78,6 +79,7 @@ export function canAccessNav(user: SystemUser, nav: AppNavKey): boolean {
     case "data":
       return user.role === "ADMIN" || user.role === "MANAGER";
     case "tally":
+    case "documents":
       return (
         user.role === "ADMIN" ||
         user.role === "MANAGER" ||

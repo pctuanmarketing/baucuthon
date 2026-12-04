@@ -160,4 +160,14 @@ describe("RBAC permissions matrix", () => {
     expect(canAccessVillage(villageAUser, "village-a")).toBe(true);
     expect(canAccessVillage(villageAUser, "village-b")).toBe(false);
   });
+
+  it("grants documents hub access to ADMIN, MANAGER, and EDITOR but not VIEWER", () => {
+    expect(canAccessNav(adminUser, "documents")).toBe(true);
+    expect(canAccessNav(managerUser, "documents")).toBe(true);
+    expect(canAccessNav(editorTT, "documents")).toBe(true);
+    expect(canAccessNav(editorBttnd, "documents")).toBe(true);
+    expect(
+      canAccessNav({ ...adminUser, id: "u-v", role: "VIEWER" }, "documents")
+    ).toBe(false);
+  });
 });

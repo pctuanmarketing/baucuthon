@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Clock,
   Database,
+  FileText,
   HelpCircle,
   LayoutDashboard,
   Lock,
@@ -58,6 +59,7 @@ import { SetupPanel } from "@/components/SetupPanel";
 import { HouseholdsPanel } from "@/components/HouseholdsPanel";
 import { TallyPanel } from "@/components/TallyPanel";
 import { ResultsPanel } from "@/components/ResultsPanel";
+import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
 import { HelpPanel } from "@/components/HelpPanel";
@@ -85,6 +87,10 @@ const NAV_TITLES: Record<AppNavKey, { title: string; subtitle: string }> = {
   results: {
     title: "Kết quả & Biên bản",
     subtitle: "Xếp hạng trúng cử, đối soát lượt bầu & xuất Word/Excel",
+  },
+  documents: {
+    title: "Hồ sơ & Văn bản",
+    subtitle: "Tự động điền & xuất toàn bộ biểu mẫu, phiếu bầu, biên bản (.docx)",
   },
   system: {
     title: "Quản trị hệ thống",
@@ -827,6 +833,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       label: "Kết quả",
       icon: Award,
     },
+    {
+      key: "documents" as AppNavKey,
+      label: "Hồ sơ & Văn bản",
+      icon: FileText,
+    },
   ].filter((item) => canAccessNav(currentUser, item.key));
 
   return (
@@ -1087,6 +1098,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                   label: "Kết quả & Biên bản",
                   icon: Award,
                   badge: "LIVE",
+                },
+                {
+                  key: "documents" as AppNavKey,
+                  label: "Hồ sơ & Văn bản",
+                  icon: FileText,
                 },
               ]
                 .filter((item) => canAccessNav(currentUser, item.key))
@@ -1386,7 +1402,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 pb-24 sm:p-4 sm:pb-24 lg:p-5 lg:pb-5">
           {state.config.systemLocked &&
             activeNav !== "system" &&
-            activeNav !== "results" && (
+            activeNav !== "results" &&
+            activeNav !== "documents" && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
                 <span className="flex items-center gap-2">
                   <Lock className="h-4 w-4 text-rose-600" />
@@ -1417,7 +1434,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
             className={
               state.config.systemLocked &&
               activeNav !== "system" &&
-              activeNav !== "results"
+              activeNav !== "results" &&
+              activeNav !== "documents"
                 ? "pointer-events-none select-none opacity-65"
                 : ""
             }
@@ -1468,6 +1486,17 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           </div>
           {activeNav === "results" && (
             <ResultsPanel state={state} currentUser={currentUser} />
+          )}
+          {activeNav === "documents" && canAccessNav(currentUser, "documents") && (
+            <DocumentsPanel
+              state={state}
+              villageId={village.id}
+              onNavigateToData={
+                canAccessNav(currentUser, "data")
+                  ? () => setActiveNav("data")
+                  : undefined
+              }
+            />
           )}
           {activeNav === "profile" && (
             <ProfilePanel

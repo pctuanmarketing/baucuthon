@@ -20,7 +20,14 @@ import { resolveCommitteeAndWitnesses } from "@/lib/election-rules";
 
 const FONT = "Times New Roman";
 
-function p(
+export const DOCX_NO_BORDER = {
+  top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+  right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+};
+
+export function docxPara(
   text: string,
   options?: {
     bold?: boolean;
@@ -50,13 +57,15 @@ function p(
   });
 }
 
-function headerBlock(config: ElectionConfig, formLabel: string) {
-  const noBorder = {
-    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
-  };
+const p = docxPara;
+
+export function docxHeaderBlock(
+  config: ElectionConfig,
+  formLabel: string,
+  leftOrgLine1?: string,
+  leftOrgLine2?: string
+) {
+  const noBorder = DOCX_NO_BORDER;
 
   return [
     p(formLabel, {
@@ -74,12 +83,12 @@ function headerBlock(config: ElectionConfig, formLabel: string) {
               width: { size: 42, type: WidthType.PERCENTAGE },
               borders: noBorder,
               children: [
-                p(`UBND ${config.commune.toUpperCase()}`, {
+                p(leftOrgLine1 ?? `UBND ${config.commune.toUpperCase()}`, {
                   align: AlignmentType.CENTER,
                   size: 24,
                   spacingAfter: 20,
                 }),
-                p(`BAN TỔ CHỨC BẦU CỬ /`, {
+                p(leftOrgLine2 ?? `BAN TỔ CHỨC BẦU CỬ /`, {
                   align: AlignmentType.CENTER,
                   bold: true,
                   size: 24,
@@ -127,7 +136,9 @@ function headerBlock(config: ElectionConfig, formLabel: string) {
   ];
 }
 
-function cell(
+const headerBlock = docxHeaderBlock;
+
+export function docxCell(
   text: string,
   bold = false,
   align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT
@@ -145,6 +156,8 @@ function cell(
     ],
   });
 }
+
+const cell = docxCell;
 
 export async function exportMau02Docx(
   config: ElectionConfig,
