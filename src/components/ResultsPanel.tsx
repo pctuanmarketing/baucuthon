@@ -50,23 +50,29 @@ export function ResultsPanel({ state, currentUser }: ResultsPanelProps) {
   const tallyMode = state.tallyMode[activePos];
   const candidates = config.positions[activePos].candidates;
 
-  // Map original candidate index (STT)
-  const originalSttMap = new Map(candidates.map((c, idx) => [c.id, idx + 1]));
-
   // Competition ranking (1, 1, 3, 4...)
   const rankedRows = useMemo(() => {
-    let currentRank = 1;
-    return result.candidateResults.map((item, idx, arr) => {
-      if (idx > 0 && item.votes < arr[idx - 1].votes) {
-        currentRank = idx + 1;
+    const sttMap = new Map(candidates.map((c, idx) => [c.id, idx + 1]));
+    const rows: Array<
+      (typeof result.candidateResults)[number] & {
+        originalStt: number;
+        displayRank: number;
       }
-      return {
+    > = [];
+    let rank = 1;
+    for (let idx = 0; idx < result.candidateResults.length; idx++) {
+      const item = result.candidateResults[idx];
+      if (idx > 0 && item.votes < result.candidateResults[idx - 1].votes) {
+        rank = idx + 1;
+      }
+      rows.push({
         ...item,
-        originalStt: originalSttMap.get(item.candidate.id) ?? idx + 1,
-        displayRank: currentRank,
-      };
-    });
-  }, [result.candidateResults, originalSttMap]);
+        originalStt: sttMap.get(item.candidate.id) ?? idx + 1,
+        displayRank: rank,
+      });
+    }
+    return rows;
+  }, [result.candidateResults, candidates]);
 
   const maxVotes = Math.max(1, ...rankedRows.map((r) => r.votes));
   const totalCandidateVotes = rankedRows.reduce((sum, r) => sum + r.votes, 0);

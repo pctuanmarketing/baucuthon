@@ -19,10 +19,18 @@ export default function HomePage() {
   const [communeUser, setCommuneUser] = useState<SystemUser | null>(null);
 
   useEffect(() => {
-    const activeVid = getActiveVillageId();
-    setCommuneUser(loadCommuneSession());
-    void loadVillagesRegistry().then(setVillages);
-    void loadElectionState(activeVid).then(setState);
+    async function init() {
+      const activeVid = getActiveVillageId();
+      const [sess, list, st] = await Promise.all([
+        Promise.resolve(loadCommuneSession()),
+        loadVillagesRegistry(),
+        loadElectionState(activeVid),
+      ]);
+      setCommuneUser(sess);
+      setVillages(list);
+      setState(st);
+    }
+    void init();
   }, []);
 
   if (!state) {

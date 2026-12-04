@@ -13,7 +13,6 @@ import {
   Mail,
   MonitorPlay,
   Scale,
-  ShieldCheck,
   UserPlus,
   Users,
   Vote,

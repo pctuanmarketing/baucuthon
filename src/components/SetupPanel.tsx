@@ -9,7 +9,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   Upload,
   UserCheck,
