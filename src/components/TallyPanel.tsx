@@ -614,15 +614,15 @@ export function TallyPanel({
         {/* Left Column (7 cols): Candidate Table + Lock/Input */}
         <div className="space-y-4 lg:col-span-7">
           {/* Candidate Live Tally Table */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                  <th className="px-4 py-3 text-center">STT</th>
-                  <th className="px-4 py-3">Họ và tên ứng cử viên</th>
-                  <th className="px-4 py-3 text-center">Năm sinh</th>
-                  <th className="px-4 py-3 text-center">Số phiếu</th>
-                  <th className="px-4 py-3">Tỷ lệ %</th>
+                  <th className="px-2.5 py-2.5 text-center sm:px-4 sm:py-3">STT</th>
+                  <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Họ và tên ứng cử viên</th>
+                  <th className="hidden px-4 py-3 text-center sm:table-cell">Năm sinh</th>
+                  <th className="px-2.5 py-2.5 text-center sm:px-4 sm:py-3">Số phiếu</th>
+                  <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Tỷ lệ %</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -636,10 +636,10 @@ export function TallyPanel({
 
                   return (
                     <tr key={cand.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 text-center font-mono text-xs text-slate-500">
+                      <td className="px-2.5 py-2.5 text-center font-mono text-xs text-slate-500 sm:px-4 sm:py-3">
                         {idx + 1}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-2.5 py-2.5 sm:px-4 sm:py-3">
                         <div className="font-bold text-slate-900">
                           {cand.fullName}
                           {isElected && (
@@ -652,13 +652,13 @@ export function TallyPanel({
                           {cand.residence}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-center text-xs text-slate-600">
+                      <td className="hidden px-4 py-3 text-center text-xs text-slate-600 sm:table-cell">
                         {cand.birthYear}
                       </td>
-                      <td className="px-4 py-3 text-center text-lg font-extrabold text-slate-900">
+                      <td className="px-2.5 py-2.5 text-center text-base font-extrabold text-slate-900 sm:px-4 sm:py-3 sm:text-lg">
                         {votes}
                       </td>
-                      <td className="w-40 px-4 py-3">
+                      <td className="w-28 px-2.5 py-2.5 sm:w-40 sm:px-4 sm:py-3">
                         <div className="text-xs font-bold text-blue-700">
                           {pct}%
                         </div>
@@ -937,7 +937,7 @@ export function TallyPanel({
                     }}
                     onKeyDown={handleStrikeKeyDown}
                     placeholder="Gõ số bị gạch..."
-                    className={`min-w-[180px] flex-1 rounded-xl border-2 px-4 py-2.5 font-mono text-base font-bold text-slate-900 focus:outline-none ${
+                    className={`min-w-0 w-full flex-1 rounded-xl border-2 px-4 py-2.5 font-mono text-base font-bold text-slate-900 focus:outline-none sm:w-auto ${
                       armedConfirm
                         ? "border-emerald-500 bg-emerald-50/40"
                         : "border-rose-200 bg-white focus:border-blue-500"
@@ -950,7 +950,7 @@ export function TallyPanel({
                       isLocked || strikePreview.mode === "syntax_error"
                     }
                     onClick={commitStrikeBallot}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                   >
                     <Check className="h-4 w-4" />
                     {armedConfirm ? "Enter lần nữa để lưu!" : "Xác nhận"}
@@ -986,7 +986,7 @@ export function TallyPanel({
                         key={c.id}
                         type="button"
                         onClick={() => toggleDigitInInput(num)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`min-h-[38px] rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                           isStruck
                             ? "border-rose-300 bg-rose-50 text-rose-700 line-through"
                             : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"

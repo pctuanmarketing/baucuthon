@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Menu,
   MonitorPlay,
   Plus,
   Search,
@@ -21,6 +22,7 @@ import {
   User,
   Users,
   Vote,
+  X,
 } from "lucide-react";
 import {
   BallotRecord,
@@ -109,6 +111,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const [villages, setVillages] = useState<VillageTenant[]>([]);
   const [activeNav, setActiveNav] = useState<AppNavKey>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState("");
   const [showQuickMenu, setShowQuickMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -685,13 +688,154 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   })();
 
+  const navItems = [
+    {
+      key: "dashboard" as AppNavKey,
+      label: "Tổng quan",
+      icon: LayoutDashboard,
+    },
+    {
+      key: "data" as AppNavKey,
+      label: "Dữ liệu bầu cử",
+      icon: Database,
+    },
+    {
+      key: "households" as AppNavKey,
+      label: "Cử tri hộ",
+      icon: Users,
+    },
+    {
+      key: "tally" as AppNavKey,
+      label: "Kiểm phiếu",
+      icon: ClipboardCheck,
+    },
+    {
+      key: "results" as AppNavKey,
+      label: "Kết quả",
+      icon: Award,
+    },
+  ].filter((item) => canAccessNav(currentUser, item.key));
+
   return (
     <div className="flex min-h-screen bg-[#F4F6F9] text-[#0F2C59]">
-      {/* Left Navy Sidebar (#0F2C59) */}
+      {/* Mobile / Tablet Slide-over Drawer (< lg) */}
+      {mobileDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+          <aside className="relative z-10 flex h-full w-72 max-w-[82vw] flex-col bg-[#0F2C59] text-slate-200 shadow-2xl">
+            <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
+              <div className="flex items-center gap-2.5 overflow-hidden">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#B91C1C] text-[#fef08a] ring-1 ring-[#CA8A04]/60">
+                  <Vote className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate font-serif text-sm font-bold text-white">
+                    {village.name}
+                  </div>
+                  <div className="truncate text-[11px] text-[#E0ECFA]/80">
+                    {village.commune}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+                aria-label="Đóng menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 space-y-1.5 overflow-y-auto p-3">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeNav === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setActiveNav(item.key);
+                      setMobileDrawerOpen(false);
+                    }}
+                    className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                      active
+                        ? "bg-blue-600/25 text-white ring-1 ring-blue-400/50"
+                        : "text-slate-300 hover:bg-slate-800/70"
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? "text-blue-400" : ""
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+              {canAccessNav(currentUser, "system") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNav("system");
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                    activeNav === "system"
+                      ? "bg-blue-600/25 text-white ring-1 ring-blue-400/50"
+                      : "text-slate-300 hover:bg-slate-800/70"
+                  }`}
+                >
+                  <Settings className="h-4 w-4 shrink-0" />
+                  <span>Hệ thống</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav("help");
+                  setMobileDrawerOpen(false);
+                }}
+                className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  activeNav === "help"
+                    ? "bg-blue-600/25 text-white ring-1 ring-blue-400/50"
+                    : "text-slate-300 hover:bg-slate-800/70"
+                }`}
+              >
+                <HelpCircle className="h-4 w-4 shrink-0" />
+                <span>Trợ giúp &amp; Hướng dẫn</span>
+              </button>
+              <a
+                href={presentHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-amber-300 hover:bg-slate-800/70"
+              >
+                <MonitorPlay className="h-4 w-4 shrink-0" />
+                <span>Mở màn hình trình chiếu</span>
+              </a>
+            </nav>
+
+            <div className="border-t border-slate-800/80 p-3 text-[11px] text-slate-400">
+              <div className="font-bold text-slate-200">
+                TỔ BẦU CỬ • {village.code}
+              </div>
+              <div>Tác giả: Phạm Công Tuân • 0916199945</div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Left Navy Sidebar (#0F2C59) for Desktop (>= lg) */}
       <aside
         className={`${
           sidebarOpen ? "w-64" : "w-[74px]"
-        } sticky top-0 flex h-screen shrink-0 flex-col border-r border-[#0a1e3f] bg-[#0F2C59] text-slate-200 transition-all duration-200`}
+        } sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[#0a1e3f] bg-[#0F2C59] text-slate-200 transition-all duration-200 lg:flex`}
       >
         <div className="flex h-16 items-center justify-between border-b border-white/10 px-3.5">
           <div className="flex items-center gap-2.5 overflow-hidden">
@@ -919,8 +1063,16 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:h-16 sm:gap-4 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 lg:hidden"
+              aria-label="Mở menu điều hướng"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <div className="hidden min-w-0 sm:block">
               <div className="truncate text-sm font-bold text-slate-900">
                 {pageMeta.title}
@@ -930,11 +1082,12 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
               </div>
             </div>
             <div className="hidden h-7 w-px bg-slate-200 lg:block" />
-            <div className="flex items-center gap-2 rounded-lg border border-[#E0ECFA] bg-[#E0ECFA]/70 px-2.5 py-1 text-xs font-semibold text-[#0F2C59]">
+            <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-[#E0ECFA] bg-[#E0ECFA]/70 px-2 py-1 text-xs font-semibold text-[#0F2C59] sm:gap-2 sm:px-2.5">
               <span className="truncate">
-                {state.config.village} • {state.config.commune}
+                {state.config.village}
+                <span className="hidden sm:inline"> • {state.config.commune}</span>
               </span>
-              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+              <span className="hidden shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8] sm:inline">
                 {state.config.term}
               </span>
             </div>
@@ -1117,7 +1270,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-5">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 pb-24 sm:p-4 sm:pb-24 lg:p-5 lg:pb-5">
           {state.config.systemLocked &&
             activeNav !== "system" &&
             activeNav !== "results" && (
@@ -1226,6 +1379,39 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           )}
         </main>
       </div>
+
+      {/* Bottom Navigation Bar for Mobile & Tablet (< lg) */}
+      <nav className="fixed right-0 bottom-0 left-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-sm lg:hidden">
+        {navItems.slice(0, 4).map((item) => {
+          const Icon = item.icon;
+          const active = activeNav === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setActiveNav(item.key)}
+              className={`flex min-h-[44px] min-w-[60px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-bold transition ${
+                active
+                  ? "bg-[#E0ECFA] text-[#0F2C59]"
+                  : "text-slate-500 hover:bg-slate-100"
+              }`}
+            >
+              <Icon
+                className={`h-4 w-4 ${active ? "text-[#1D4ED8]" : ""}`}
+              />
+              <span className="truncate max-w-[72px]">{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(true)}
+          className="flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[10px] font-bold text-slate-500 hover:bg-slate-100"
+        >
+          <Menu className="h-4 w-4" />
+          <span>Thêm</span>
+        </button>
+      </nav>
     </div>
   );
 }

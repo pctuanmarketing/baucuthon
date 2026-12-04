@@ -619,42 +619,45 @@ export function HouseholdsPanel({
           <input
             ref={checkInInputRef}
             type="text"
+            enterKeyHint="done"
             value={checkInInput}
             onChange={(e) => setCheckInInput(e.target.value)}
-            placeholder="Nhập/Quét Số thẻ, STT (VD: 1, 2, 3...), CCCD hoặc Tên..."
-            className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            placeholder="Nhập/Quét Số thẻ, STT (1, 2...), CCCD hoặc Tên..."
+            className="min-w-0 w-full flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 focus:border-blue-600 focus:outline-none sm:w-auto sm:py-2 sm:text-sm"
           />
           {syncPendingCount > 0 && (
             <span className="rounded-lg bg-amber-100 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
               ⏳ Đang đồng bộ {syncPendingCount} hộ...
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((v) => !v)}
-            className={`rounded-lg border p-2 text-xs transition ${
-              soundEnabled
-                ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                : "border-slate-200 bg-slate-100 text-slate-400"
-            }`}
-            title={
-              soundEnabled
-                ? "Đang bật âm báo điểm danh (nhấn để tắt)"
-                : "Đang tắt âm báo (nhấn để bật)"
-            }
-          >
-            {soundEnabled ? (
-              <Volume2 className="h-4 w-4" />
-            ) : (
-              <VolumeX className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="submit"
-            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-blue-800"
-          >
-            Xác nhận bỏ phiếu
-          </button>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className={`min-h-[42px] rounded-lg border px-3 py-2 text-xs transition sm:min-h-0 sm:p-2 ${
+                soundEnabled
+                  ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  : "border-slate-200 bg-slate-100 text-slate-400"
+              }`}
+              title={
+                soundEnabled
+                  ? "Đang bật âm báo điểm danh (nhấn để tắt)"
+                  : "Đang tắt âm báo (nhấn để bật)"
+              }
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4" />
+              ) : (
+                <VolumeX className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="submit"
+              className="min-h-[42px] flex-1 rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-blue-800 sm:min-h-0 sm:flex-none"
+            >
+              Xác nhận bỏ phiếu
+            </button>
+          </div>
         </form>
 
         {syncErrorMsg && (
@@ -828,8 +831,115 @@ export function HouseholdsPanel({
           </div>
         </div>
 
-        {/* Dark-Header Administrative Table */}
-        <div className="max-h-[520px] overflow-auto rounded-xl border border-slate-200">
+        {/* Mobile Card View (< md) */}
+        <div className="space-y-2.5 md:hidden">
+          {filtered.map((h) => {
+            const elTT = h.eligibleTruongThon !== false;
+            const elBttnd = h.eligibleBttnd !== false;
+            return (
+              <div
+                key={h.id}
+                className={`rounded-xl border p-3.5 shadow-2xs ${
+                  h.checkedIn
+                    ? "border-emerald-200 bg-emerald-50/40"
+                    : "border-slate-200 bg-white"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600">
+                        #{String(h.stt).padStart(2, "0")}
+                      </span>
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-blue-700">
+                        {h.code}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                        {h.group}
+                      </span>
+                    </div>
+                    <div className="mt-1 truncate text-sm font-bold text-slate-900">
+                      {h.headName}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      CCCD:{" "}
+                      <span className="font-mono">
+                        {allowUnmask && showFullCccd
+                          ? h.cccd || "—"
+                          : maskCccd(h.cccd)}
+                      </span>
+                      {h.birthDate ? ` • ${h.birthDate}` : ""}
+                    </div>
+                  </div>
+                  {h.checkedIn ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Đã bầu
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                      Chưa bầu
+                    </span>
+                  )}
+                </div>
+
+                {(!elTT || !elBttnd) && (
+                  <div className="mt-2 text-[11px] font-semibold text-amber-700">
+                    ⚠ Quyền bầu:{" "}
+                    {elTT && !elBttnd
+                      ? "Chỉ bầu Trưởng thôn"
+                      : !elTT && elBttnd
+                      ? "Chỉ bầu Ban TTND"
+                      : "Không thuộc diện bầu"}
+                  </div>
+                )}
+
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canCheckIn}
+                    onClick={() => toggleHousehold(h.id)}
+                    className={`min-h-[40px] flex-1 rounded-lg px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      h.checkedIn
+                        ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        : "bg-blue-700 text-white hover:bg-blue-800"
+                    }`}
+                  >
+                    {h.checkedIn ? "✕ Hủy điểm danh" : "✓ Điểm danh hộ"}
+                  </button>
+                  {allowManage && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(h)}
+                        className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-slate-600 hover:bg-slate-50"
+                        title="Sửa thông tin hộ"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteHousehold(h.id)}
+                        className="min-h-[40px] rounded-lg border border-rose-200 bg-rose-50 px-3 text-rose-600 hover:bg-rose-100"
+                        title="Xóa hộ"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-400">
+              Không tìm thấy hộ gia đình nào phù hợp bộ lọc.
+            </div>
+          )}
+        </div>
+
+        {/* Dark-Header Administrative Table (>= md) */}
+        <div className="hidden max-h-[520px] overflow-auto rounded-xl border border-slate-200 md:block">
           <table className="w-full min-w-[980px] border-collapse text-left text-xs">
             <thead className="sticky top-0 z-10 bg-[#0F2C59] text-white">
               <tr>
