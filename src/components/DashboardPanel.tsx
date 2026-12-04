@@ -1,21 +1,26 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Award,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Copy,
   ExternalLink,
   FileSpreadsheet,
   Lock,
   MapPin,
   MonitorPlay,
+  Search,
   ShieldCheck,
   Users,
+  X,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import {
   ElectionOutcomeStatus,
   ElectionPhase,
@@ -134,6 +139,13 @@ export function DashboardPanel({
   );
 
   // Breakdown attendance by residential group (Tổ 1, Tổ 2...)
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [groupFilterTab, setGroupFilterTab] = useState<
+    "unchecked" | "checked" | "all"
+  >("unchecked");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [copiedGroup, setCopiedGroup] = useState(false);
+
   const groupStats = useMemo(() => {
     const map = new Map<string, { total: number; checkedIn: number }>();
     for (const h of households) {
@@ -148,12 +160,44 @@ export function DashboardPanel({
       .map(([name, stats]) => ({
         name,
         ...stats,
+        unchecked: stats.total - stats.checkedIn,
         pct:
           stats.total > 0
             ? Math.round((stats.checkedIn / stats.total) * 100)
             : 0,
       }));
   }, [households]);
+
+  const selectedGroupVoters = useMemo(() => {
+    if (!selectedGroup) return [];
+    const q = groupSearch.trim().toLowerCase();
+    return households.filter((h) => {
+      const g = h.group || "Khác";
+      if (g !== selectedGroup) return false;
+      if (groupFilterTab === "unchecked" && h.checkedIn) return false;
+      if (groupFilterTab === "checked" && !h.checkedIn) return false;
+      if (!q) return true;
+      return (
+        String(h.stt).includes(q) ||
+        h.code.toLowerCase().includes(q) ||
+        h.headName.toLowerCase().includes(q) ||
+        (h.residence && h.residence.toLowerCase().includes(q))
+      );
+    });
+  }, [households, selectedGroup, groupFilterTab, groupSearch]);
+
+  const selectedGroupTotals = useMemo(() => {
+    if (!selectedGroup) return { total: 0, checkedIn: 0, unchecked: 0 };
+    const inGroup = households.filter(
+      (h) => (h.group || "Khác") === selectedGroup
+    );
+    const checkedIn = inGroup.filter((h) => h.checkedIn).length;
+    return {
+      total: inGroup.length,
+      checkedIn,
+      unchecked: inGroup.length - checkedIn,
+    };
+  }, [households, selectedGroup]);
 
   // Legal readiness checklist (4 core checks)
   const witnessCount = (
@@ -388,12 +432,19 @@ export function DashboardPanel({
             {groupStats.length > 0 ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 {groupStats.map((g) => (
-                  <div
+                  <button
                     key={g.name}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                    type="button"
+                    onClick={() => {
+                      setSelectedGroup(g.name);
+                      setGroupFilterTab("unchecked");
+                      setGroupSearch("");
+                      setCopiedGroup(false);
+                    }}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
                   >
                     <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-800">
-                      <span>{g.name}</span>
+                      <span className="text-[#0F2C59]">{g.name}</span>
                       <span className="text-blue-700">
                         {g.checkedIn}/{g.total} ({g.pct}%)
                       </span>
@@ -404,7 +455,22 @@ export function DashboardPanel({
                         style={{ width: `${g.pct}%` }}
                       />
                     </div>
-                  </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-emerald-700">
+                        Đã đi: {g.checkedIn}
+                      </span>
+                      <span
+                        className={`font-bold ${
+                          g.unchecked > 0 ? "text-rose-600" : "text-slate-400"
+                        }`}
+                      >
+                        Chưa đi: {g.unchecked}
+                      </span>
+                      <span className="font-semibold text-blue-700">
+                        Xem DS →
+                      </span>
+                    </div>
+                  </button>
                 ))}
               </div>
             ) : (
@@ -566,6 +632,206 @@ export function DashboardPanel({
           );
         })}
       </div>
+
+      {/* Group Voter Follow-up Modal */}
+      {selectedGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0F2C59] px-5 py-4 text-white">
+              <div>
+                <h3 className="font-serif text-base font-bold uppercase">
+                  Theo dõi &amp; Đôn đốc Bỏ phiếu — {selectedGroup}
+                </h3>
+                <p className="mt-0.5 text-xs text-[#E0ECFA]">
+                  Tổng: {selectedGroupTotals.total} hộ • Đã đi:{" "}
+                  <strong className="text-emerald-300">
+                    {selectedGroupTotals.checkedIn}
+                  </strong>{" "}
+                  • Chưa đi:{" "}
+                  <strong className="text-amber-300">
+                    {selectedGroupTotals.unchecked}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedGroup(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    key: "unchecked" as const,
+                    label: `Chưa đi (${selectedGroupTotals.unchecked})`,
+                  },
+                  {
+                    key: "checked" as const,
+                    label: `Đã đi (${selectedGroupTotals.checkedIn})`,
+                  },
+                  {
+                    key: "all" as const,
+                    label: `Tất cả (${selectedGroupTotals.total})`,
+                  },
+                ].map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setGroupFilterTab(t.key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                      groupFilterTab === t.key
+                        ? "bg-[#1D4ED8] text-white"
+                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const uncheckedList = households.filter(
+                      (h) => (h.group || "Khác") === selectedGroup && !h.checkedIn
+                    );
+                    const lines = [
+                      `DANH SÁCH CỬ TRI CHƯA BỎ PHIẾU (${selectedGroup} - ${uncheckedList.length} hộ):`,
+                      ...uncheckedList.map(
+                        (h, i) =>
+                          `${i + 1}. ${h.headName} (Thẻ: ${h.code})${
+                            h.residence ? ` - ${h.residence}` : ""
+                          }`
+                      ),
+                    ];
+                    void navigator.clipboard.writeText(lines.join("\n"));
+                    setCopiedGroup(true);
+                    setTimeout(() => setCopiedGroup(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  {copiedGroup ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Đã chép DS
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy DS đôn đốc
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const uncheckedList = households.filter(
+                      (h) => (h.group || "Khác") === selectedGroup && !h.checkedIn
+                    );
+                    const rows = uncheckedList.map((h, i) => ({
+                      STT: i + 1,
+                      "Số thẻ": h.code,
+                      "Họ và tên chủ hộ": h.headName,
+                      "Tổ": h.group,
+                      "Nơi cư trú": h.residence || h.group,
+                      "Trạng thái": "Chưa bỏ phiếu",
+                    }));
+                    const ws = XLSX.utils.json_to_sheet(rows);
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, "ChuaBoPhieu");
+                    XLSX.writeFile(
+                      wb,
+                      `don-doc-${selectedGroup
+                        .toLowerCase()
+                        .replace(/\s+/g, "-")}.xlsx`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  Xuất Excel chưa đi
+                </button>
+              </div>
+            </div>
+
+            <div className="border-b border-slate-100 px-5 py-2.5">
+              <div className="relative">
+                <Search className="absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={groupSearch}
+                  onChange={(e) => setGroupSearch(e.target.value)}
+                  placeholder={`Tìm cử tri trong ${selectedGroup} (Tên / Số thẻ / STT)...`}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                    <th className="px-3 py-2 text-center">STT</th>
+                    <th className="px-3 py-2 text-center">Số thẻ</th>
+                    <th className="px-3 py-2">Họ và tên đại diện hộ</th>
+                    <th className="px-3 py-2">Nơi cư trú</th>
+                    <th className="px-3 py-2 text-center">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {selectedGroupVoters.map((h) => (
+                    <tr key={h.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 text-center font-mono text-slate-500">
+                        {h.stt}
+                      </td>
+                      <td className="px-3 py-2 text-center font-mono font-bold text-[#1D4ED8]">
+                        {h.code}
+                      </td>
+                      <td className="px-3 py-2 font-bold text-slate-900">
+                        {h.headName}
+                      </td>
+                      <td className="px-3 py-2 text-slate-600">
+                        {h.residence || h.group}
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        {h.checkedIn ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            ✓ Đã bỏ phiếu
+                            {h.checkedInAt &&
+                              ` (${new Date(h.checkedInAt).toLocaleTimeString(
+                                "vi-VN",
+                                { hour: "2-digit", minute: "2-digit" }
+                              )})`}
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
+                            Chưa bỏ phiếu
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {selectedGroupVoters.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="py-8 text-center text-xs text-slate-400"
+                      >
+                        Không có hộ gia đình nào trong mục này.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
