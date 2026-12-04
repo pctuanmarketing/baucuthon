@@ -236,7 +236,10 @@ export async function POST(
     position,
     ballot_index: nextIdx++,
     is_valid: Boolean(item.isValid),
-    vote_choice: item.voteChoice ?? null,
+    vote_choice:
+      item.voteChoice === "dong_y" || item.voteChoice === "khong_dong_y"
+        ? item.voteChoice
+        : null,
     struck_numbers: item.struckNumbers ?? [],
     invalid_reason: item.invalidReason ?? null,
     selected_candidate_ids: item.selectedCandidateIds ?? [],

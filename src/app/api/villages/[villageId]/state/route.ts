@@ -370,7 +370,10 @@ export async function PUT(
         position: pos,
         ballot_index: b.index || idx + 1,
         is_valid: Boolean(b.isValid),
-        vote_choice: b.voteChoice ?? null,
+        vote_choice:
+          b.voteChoice === "dong_y" || b.voteChoice === "khong_dong_y"
+            ? b.voteChoice
+            : null,
         struck_numbers: b.struckNumbers ?? [],
         invalid_reason: b.invalidReason ?? null,
         selected_candidate_ids: b.selectedCandidateIds ?? [],
