@@ -669,9 +669,9 @@ export function TallyPanel({
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                   <th className="px-2.5 py-2.5 text-center sm:px-4 sm:py-3">STT</th>
                   <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Họ và tên ứng cử viên</th>
-                  <th className="hidden px-4 py-3 text-center sm:table-cell">Năm sinh</th>
+                  <th className="hidden px-4 py-3 text-center sm:table-cell">Ngày / Năm sinh</th>
                   <th className="px-2.5 py-2.5 text-center sm:px-4 sm:py-3">Số phiếu</th>
-                  <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Tỷ lệ %</th>
+                  <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Tỷ lệ % (theo {activePosition === "truong_thon" ? "N" : "M"})</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -682,6 +682,22 @@ export function TallyPanel({
                   const votes = resItem?.votes ?? 0;
                   const pct = resItem?.percentage ?? 0;
                   const isElected = resItem?.isElected ?? false;
+                  const thresholdPct =
+                    result.denominator > 0
+                      ? Math.min(
+                          100,
+                          Number(
+                            (
+                              (result.requiredMinVotes / result.denominator) *
+                              100
+                            ).toFixed(1)
+                          )
+                        )
+                      : 50;
+                  const pctOfCollected =
+                    result.collectedBallots > 0
+                      ? ((votes / result.collectedBallots) * 100).toFixed(1)
+                      : null;
 
                   return (
                     <tr key={cand.id} className="hover:bg-slate-50/70">
@@ -700,6 +716,19 @@ export function TallyPanel({
                         <div className="text-[11px] text-slate-400">
                           {cand.residence}
                         </div>
+                        {isSingleCandidate && (
+                          <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
+                              Đồng ý: {singleAgreeCount}
+                            </span>
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                              Không ĐY: {singleDisagreeCount}
+                            </span>
+                            <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700">
+                              Không HL: {result.invalidBallots}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="hidden px-4 py-3 text-center text-xs text-slate-600 sm:table-cell">
                         {cand.birthYear}
@@ -707,18 +736,33 @@ export function TallyPanel({
                       <td className="px-2.5 py-2.5 text-center text-base font-extrabold text-slate-900 sm:px-4 sm:py-3 sm:text-lg">
                         {votes}
                       </td>
-                      <td className="w-28 px-2.5 py-2.5 sm:w-40 sm:px-4 sm:py-3">
-                        <div className="text-xs font-bold text-blue-700">
-                          {pct}%
+                      <td className="w-36 px-2.5 py-2.5 sm:w-52 sm:px-4 sm:py-3">
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="text-xs font-bold text-blue-700">
+                            {pct}%
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {votes}/{result.denominator} hộ
+                          </span>
                         </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div className="relative mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                           <div
                             className={`h-full rounded-full transition-all ${
                               isElected ? "bg-emerald-500" : "bg-blue-600"
                             }`}
                             style={{ width: `${Math.min(100, pct)}%` }}
                           />
+                          <div
+                            className="absolute top-0 bottom-0 w-0.5 bg-rose-500/80"
+                            style={{ left: `${thresholdPct}%` }}
+                            title={`Ngưỡng trúng cử >50%: ≥ ${result.requiredMinVotes} phiếu`}
+                          />
                         </div>
+                        {pctOfCollected !== null && (
+                          <div className="mt-0.5 text-[10px] text-slate-400">
+                            {pctOfCollected}% trên {result.collectedBallots} phiếu đã kiểm
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -735,6 +779,18 @@ export function TallyPanel({
                 )}
               </tbody>
             </table>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-[11px] text-slate-600">
+              <span>
+                Mẫu số xét trúng cử: <strong>{result.denominatorLabel}</strong> (
+                {result.denominator} hộ)
+              </span>
+              <span>
+                Ngưỡng &gt;50%:{" "}
+                <strong className="text-rose-700">
+                  ≥ {result.requiredMinVotes} phiếu
+                </strong>
+              </span>
+            </div>
           </div>
 
           {/* Lock Banner when outside tally hours or restricted by role/scope */}
