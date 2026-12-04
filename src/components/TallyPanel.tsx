@@ -118,7 +118,11 @@ export function TallyPanel({
   const ballots = state.ballots[activePosition];
   const manualTally = state.manualTally[activePosition];
 
-  const schedule = evaluateElectionSchedule(config);
+  const schedule = evaluateElectionSchedule(
+    config,
+    new Date(),
+    state.households
+  );
   const canTallyCurrent = canTallyPosition(
     currentUser,
     activePosition,
@@ -615,6 +619,16 @@ export function TallyPanel({
       )}
 
       {/* Validation Errors */}
+      {schedule.allVotersCompleted && !config.systemLocked && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+          <Check className="h-4 w-4 shrink-0 text-emerald-600" />
+          <span>
+            100% cử tri hộ gia đình đã đi bỏ phiếu — Phân hệ Kiểm phiếu đã tự
+            động mở khóa để phục vụ kiểm phiếu ngay.
+          </span>
+        </div>
+      )}
+
       {result.validationErrors.length > 0 && (
         <div className="space-y-1 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800">
           {result.validationErrors.map((err, i) => (

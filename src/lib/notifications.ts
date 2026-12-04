@@ -199,8 +199,18 @@ export function buildVillageNotifications({
   }
 
   // 6. Voting/Tally schedule status
-  const schedule = evaluateElectionSchedule(config);
-  if (schedule.stage === "during_voting" && !schedule.canTally) {
+  const schedule = evaluateElectionSchedule(config, new Date(), households);
+  if (schedule.allVotersCompleted) {
+    items.push({
+      id: `schedule-100pct:${effectiveTotal}`,
+      severity: "info",
+      category: "Tiến độ",
+      title: "100% cử tri đã bỏ phiếu — Đã tự động mở Kiểm phiếu",
+      message: `Toàn bộ ${effectiveTotal}/${effectiveTotal} hộ gia đình đã điểm danh bỏ phiếu. Tổ kiểm phiếu có thể tiến hành kiểm phiếu ngay.`,
+      targetNav: canAccessNav(currentUser, "tally") ? "tally" : undefined,
+      actionLabel: "Mở Kiểm phiếu",
+    });
+  } else if (schedule.stage === "during_voting" && !schedule.canTally) {
     items.push({
       id: `schedule-voting:${config.electionEndTime}`,
       severity: "info",

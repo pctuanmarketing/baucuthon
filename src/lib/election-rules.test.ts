@@ -272,6 +272,27 @@ describe("evaluateElectionSchedule", () => {
     expect(tallying.canCheckIn).toBe(false);
     expect(tallying.canTally).toBe(true);
   });
+
+  it("automatically unlocks tally when 100% of voters have checked in", () => {
+    const state = createDefaultElectionState();
+    state.config.electionDate = "2026-11-27";
+    state.config.electionTime = "08:00";
+    state.config.electionEndTime = "11:30";
+    state.config.disableVotingWindow = false;
+    state.config.allowTallyAnytime = false;
+    state.config.syncFromRoster = false;
+    state.config.totalHouseholds = 50;
+    state.config.attendingHouseholds = 50;
+
+    const evalRes = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T09:15:00")
+    );
+    expect(evalRes.stage).toBe("during_voting");
+    expect(evalRes.allVotersCompleted).toBe(true);
+    expect(evalRes.canTally).toBe(true);
+    expect(evalRes.tallyLockReason).toBeNull();
+  });
 });
 
 describe("validateTallyNumbers & validatePersonnelConflict", () => {

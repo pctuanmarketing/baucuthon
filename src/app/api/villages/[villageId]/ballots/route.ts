@@ -95,6 +95,19 @@ async function authorizeTallyRequest(villageId: string, position: unknown) {
 
   if (cfg) {
     const defaults = createDefaultElectionState().config;
+    let totalHouseholds = cfg.total_households ?? 0;
+    let attendingHouseholds = cfg.attending_households ?? 0;
+    if (cfg.sync_from_roster) {
+      const { data: rosterRows } = await admin
+        .from("households")
+        .select("checked_in")
+        .eq("village_id", village.id);
+      if (rosterRows && rosterRows.length > 0) {
+        totalHouseholds = rosterRows.length;
+        attendingHouseholds = rosterRows.filter((r) => r.checked_in).length;
+      }
+    }
+
     const schedule = evaluateElectionSchedule({
       ...defaults,
       electionDate: cfg.election_date ?? defaults.electionDate,
@@ -103,6 +116,9 @@ async function authorizeTallyRequest(villageId: string, position: unknown) {
       disableVotingWindow: cfg.disable_voting_window ?? true,
       allowTallyAnytime: Boolean(cfg.allow_tally_anytime),
       phase: cfg.phase ?? defaults.phase,
+      syncFromRoster: false,
+      totalHouseholds,
+      attendingHouseholds,
     });
     if (!schedule.canTally) {
       return {

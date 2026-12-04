@@ -141,7 +141,7 @@ export function HouseholdsPanel({
   });
 
   const { households, config } = state;
-  const schedule = evaluateElectionSchedule(config);
+  const schedule = evaluateElectionSchedule(config, new Date(), households);
   const allowManage = canManageHouseholds(currentUser, config.systemLocked);
   const canCheckIn =
     schedule.canCheckIn &&

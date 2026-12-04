@@ -152,7 +152,7 @@ export function SystemPanel({
 
   const isSystemLocked = Boolean(config.systemLocked);
   const disableWindow = config.disableVotingWindow !== false;
-  const schedule = evaluateElectionSchedule(config);
+  const schedule = evaluateElectionSchedule(config, new Date(), state.households);
 
   return (
     <div className="space-y-5">

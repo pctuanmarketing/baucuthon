@@ -247,6 +247,7 @@ export function createDefaultElectionState(): ElectionState {
 export interface ScheduleEvaluation {
   isOfficialDay: boolean;
   windowEnforced: boolean;
+  allVotersCompleted: boolean;
   stage:
     | "practice_off_day"
     | "window_disabled"
@@ -281,8 +282,20 @@ function parseHHMM(hhmm: string, fallbackMinutes: number): number {
 
 export function evaluateElectionSchedule(
   config: ElectionConfig,
-  now: Date = new Date()
+  now: Date = new Date(),
+  households: HouseholdVoter[] = []
 ): ScheduleEvaluation {
+  const effectiveTotal =
+    households.length > 0 && config.syncFromRoster
+      ? households.length
+      : config.totalHouseholds;
+  const effectiveAttending =
+    households.length > 0 && config.syncFromRoster
+      ? households.filter((h) => h.checkedIn).length
+      : config.attendingHouseholds;
+  const allVotersCompleted =
+    effectiveTotal > 0 && effectiveAttending >= effectiveTotal;
+
   const todayStr = toLocalDateString(now);
   const isOfficialDay = Boolean(config.electionDate) && todayStr === config.electionDate;
   const windowEnforced = config.disableVotingWindow === false;
@@ -291,6 +304,7 @@ export function evaluateElectionSchedule(
     return {
       isOfficialDay: false,
       windowEnforced,
+      allVotersCompleted,
       stage: "practice_off_day",
       canCheckIn: true,
       canTally: true,
@@ -303,17 +317,19 @@ export function evaluateElectionSchedule(
     const isTallyPhase =
       config.phase === "dang_kiem_phieu" || config.phase === "hoan_thanh";
     const canCheckIn = Boolean(config.allowTallyAnytime) || !isTallyPhase;
-    const canTally = Boolean(config.allowTallyAnytime) || isTallyPhase;
+    const canTally =
+      Boolean(config.allowTallyAnytime) || isTallyPhase || allVotersCompleted;
 
     return {
       isOfficialDay: true,
       windowEnforced: false,
+      allVotersCompleted,
       stage: "window_disabled",
       canCheckIn,
       canTally,
       tallyLockReason: canTally
         ? null
-        : `Đang trong giai đoạn bỏ phiếu. Chuyển sang "Đang kiểm phiếu" hoặc bật "Mở khóa kiểm phiếu mọi lúc" để thực hành.`,
+        : `Đang trong giai đoạn bỏ phiếu. Chuyển sang "Đang kiểm phiếu", bật "Mở khóa kiểm phiếu mọi lúc", hoặc khi 100% cử tri đã bỏ phiếu hệ thống sẽ tự mở.`,
       checkInLockReason: canCheckIn
         ? null
         : `Đang trong giai đoạn kiểm phiếu / hoàn thành nên tạm khóa điểm danh hộ.`,
@@ -325,13 +341,15 @@ export function evaluateElectionSchedule(
   const endMin = parseHHMM(config.electionEndTime, 11 * 60 + 30);
 
   if (nowMin < startMin) {
+    const canTally = Boolean(config.allowTallyAnytime) || allVotersCompleted;
     return {
       isOfficialDay: true,
       windowEnforced: true,
+      allVotersCompleted,
       stage: "before_opening",
       canCheckIn: false,
-      canTally: Boolean(config.allowTallyAnytime),
-      tallyLockReason: config.allowTallyAnytime
+      canTally,
+      tallyLockReason: canTally
         ? null
         : `Chưa đến giờ kiểm phiếu. Hôm nay là ngày bầu cử chính thức (${config.electionDate}), giờ khai mạc bỏ phiếu từ ${config.electionTime} đến ${config.electionEndTime}.`,
       checkInLockReason: `Chưa đến giờ khai mạc bỏ phiếu (${config.electionTime}).`,
@@ -339,15 +357,17 @@ export function evaluateElectionSchedule(
   }
 
   if (nowMin < endMin) {
+    const canTally = Boolean(config.allowTallyAnytime) || allVotersCompleted;
     return {
       isOfficialDay: true,
       windowEnforced: true,
+      allVotersCompleted,
       stage: "during_voting",
       canCheckIn: true,
-      canTally: Boolean(config.allowTallyAnytime),
-      tallyLockReason: config.allowTallyAnytime
+      canTally,
+      tallyLockReason: canTally
         ? null
-        : `Chưa đến giờ kiểm phiếu! Đang trong giờ bỏ phiếu chính thức (${config.electionTime} - ${config.electionEndTime}). Hệ thống tự động mở khóa kiểm phiếu sau ${config.electionEndTime}.`,
+        : `Chưa đến giờ kiểm phiếu! Đang trong giờ bỏ phiếu chính thức (${config.electionTime} - ${config.electionEndTime}). Hệ thống tự động mở khóa kiểm phiếu sau ${config.electionEndTime} hoặc khi 100% cử tri đã bỏ phiếu.`,
       checkInLockReason: null,
     };
   }
@@ -356,6 +376,7 @@ export function evaluateElectionSchedule(
   return {
     isOfficialDay: true,
     windowEnforced: true,
+    allVotersCompleted,
     stage: "after_closing",
     canCheckIn: false,
     canTally: true,
