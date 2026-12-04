@@ -525,8 +525,16 @@ export function SystemPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => updateConfig({ disableVotingWindow: !disableWindow })}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+              disabled={isSystemLocked}
+              onClick={() => {
+                const nextDisable = !disableWindow;
+                updateConfig({
+                  disableVotingWindow: nextDisable,
+                  // When enabling strict voting window, automatically lock cross-module tally
+                  allowTallyAnytime: nextDisable ? config.allowTallyAnytime : false,
+                });
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-50 ${
                 disableWindow
                   ? "border-slate-300 bg-slate-100 text-slate-800"
                   : "border-emerald-300 bg-emerald-50 text-emerald-800"
@@ -538,16 +546,17 @@ export function SystemPanel({
                 }`}
               />
               {disableWindow
-                ? "Tắt khung giờ bỏ phiếu"
-                : "Đang bật giới hạn giờ"}
+                ? "Đang tắt giới hạn giờ (Chế độ tự do)"
+                : "Đang bật khóa chéo theo khung giờ"}
             </button>
 
             <button
               type="button"
+              disabled={isSystemLocked}
               onClick={() =>
                 updateConfig({ allowTallyAnytime: !config.allowTallyAnytime })
               }
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-50 ${
                 config.allowTallyAnytime
                   ? "border-amber-400 bg-amber-50 text-amber-900"
                   : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
@@ -558,8 +567,36 @@ export function SystemPanel({
                   config.allowTallyAnytime ? "bg-amber-500" : "bg-slate-400"
                 }`}
               />
-              🔓 Mở khóa kiểm phiếu mọi lúc (Thực hành)
+              🔓 Mở khóa cả 2 phân hệ (Thực hành)
             </button>
+          </div>
+        </div>
+
+        {/* Live status of Check-in & Tally modules */}
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <div
+            className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+              schedule.canCheckIn && !isSystemLocked
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            <span>Phân hệ Cử tri hộ (Điểm danh)</span>
+            <span>
+              {schedule.canCheckIn && !isSystemLocked ? "🟢 Đang mở" : "🔒 Đang khóa"}
+            </span>
+          </div>
+          <div
+            className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+              schedule.canTally && !isSystemLocked
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            <span>Phân hệ Kiểm phiếu bầu cử</span>
+            <span>
+              {schedule.canTally && !isSystemLocked ? "🟢 Đang mở" : "🔒 Đang khóa"}
+            </span>
           </div>
         </div>
 

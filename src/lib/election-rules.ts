@@ -298,19 +298,23 @@ export function evaluateElectionSchedule(
   }
 
   if (!windowEnforced) {
+    const isTallyPhase =
+      config.phase === "dang_kiem_phieu" || config.phase === "hoan_thanh";
+    const canCheckIn = Boolean(config.allowTallyAnytime) || !isTallyPhase;
+    const canTally = Boolean(config.allowTallyAnytime) || isTallyPhase;
+
     return {
       isOfficialDay: true,
       windowEnforced: false,
       stage: "window_disabled",
-      canCheckIn: true,
-      canTally: config.allowTallyAnytime || config.phase === "dang_kiem_phieu" || config.phase === "hoan_thanh",
-      tallyLockReason:
-        config.allowTallyAnytime ||
-        config.phase === "dang_kiem_phieu" ||
-        config.phase === "hoan_thanh"
-          ? null
-          : `Đang trong giai đoạn bỏ phiếu. Chuyển sang "Đang kiểm phiếu" hoặc bật "Mở khóa kiểm phiếu mọi lúc" để thực hành.`,
-      checkInLockReason: null,
+      canCheckIn,
+      canTally,
+      tallyLockReason: canTally
+        ? null
+        : `Đang trong giai đoạn bỏ phiếu. Chuyển sang "Đang kiểm phiếu" hoặc bật "Mở khóa kiểm phiếu mọi lúc" để thực hành.`,
+      checkInLockReason: canCheckIn
+        ? null
+        : `Đang trong giai đoạn kiểm phiếu / hoàn thành nên tạm khóa điểm danh hộ.`,
     };
   }
 

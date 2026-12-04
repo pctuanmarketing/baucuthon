@@ -247,6 +247,29 @@ describe("evaluateElectionSchedule", () => {
     expect(after.canCheckIn).toBe(false);
     expect(after.canTally).toBe(true);
   });
+
+  it("mutually locks check-in during tally phase when allowTallyAnytime is false", () => {
+    const state = createDefaultElectionState();
+    state.config.electionDate = "2026-11-27";
+    state.config.disableVotingWindow = true;
+    state.config.allowTallyAnytime = false;
+    state.config.phase = "dang_bo_phieu";
+
+    const voting = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T09:00:00")
+    );
+    expect(voting.canCheckIn).toBe(true);
+    expect(voting.canTally).toBe(false);
+
+    state.config.phase = "dang_kiem_phieu";
+    const tallying = evaluateElectionSchedule(
+      state.config,
+      new Date("2026-11-27T12:00:00")
+    );
+    expect(tallying.canCheckIn).toBe(false);
+    expect(tallying.canTally).toBe(true);
+  });
 });
 
 describe("validateTallyNumbers & validatePersonnelConflict", () => {

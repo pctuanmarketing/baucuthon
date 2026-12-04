@@ -5,6 +5,10 @@ import {
 } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { requireServerRole, writeAuditLog } from "@/lib/supabase/auth-guard";
+import {
+  createDefaultElectionState,
+  evaluateElectionSchedule,
+} from "@/lib/election-rules";
 import { PositionType } from "@/types/election";
 
 export async function POST(
@@ -65,7 +69,9 @@ export async function POST(
 
   const { data: cfg } = await admin
     .from("election_configs")
-    .select("system_locked")
+    .select(
+      "system_locked, election_date, election_time, election_end_time, disable_voting_window, allow_tally_anytime, phase"
+    )
     .eq("village_id", village.id)
     .maybeSingle();
 
@@ -74,6 +80,29 @@ export async function POST(
       { error: "Hệ thống thôn đã khóa chốt dữ liệu." },
       { status: 403 }
     );
+  }
+
+  if (cfg) {
+    const defaults = createDefaultElectionState().config;
+    const schedule = evaluateElectionSchedule({
+      ...defaults,
+      electionDate: cfg.election_date ?? defaults.electionDate,
+      electionTime: cfg.election_time ?? defaults.electionTime,
+      electionEndTime: cfg.election_end_time ?? defaults.electionEndTime,
+      disableVotingWindow: cfg.disable_voting_window ?? true,
+      allowTallyAnytime: Boolean(cfg.allow_tally_anytime),
+      phase: cfg.phase ?? defaults.phase,
+    });
+    if (!schedule.canTally) {
+      return NextResponse.json(
+        {
+          error:
+            schedule.tallyLockReason ||
+            "Đang trong giờ bỏ phiếu, phân hệ kiểm phiếu đang bị khóa.",
+        },
+        { status: 403 }
+      );
+    }
   }
 
   const items = body.ballots ?? [];
