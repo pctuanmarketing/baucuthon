@@ -1,10 +1,12 @@
 import {
   BallotRecord,
+  Candidate,
   CandidateResult,
   ElectionConfig,
   ElectionOutcomeStatus,
   ElectionState,
   HouseholdVoter,
+  InvalidReason,
   ManualTally,
   PositionResult,
   PositionType,
@@ -658,5 +660,109 @@ export function computePositionResult(
     hasTieAtCutoff,
     status,
     validationErrors,
+  };
+}
+
+export interface StrikeParseResult {
+  mode: "invalid_manual" | "strike" | "syntax_error";
+  struckNumbers: number[];
+  electedCandidates: Candidate[];
+  isValid: boolean;
+  reason?: InvalidReason;
+  inputError?: string;
+}
+
+/**
+ * Phân tích biểu thức gạch tên ứng cử viên trên lá phiếu.
+ * - "e" hoặc "0": phiếu không hợp lệ thủ công.
+ * - Khi số ứng cử viên <= 9 và không có dấu phân cách: "134" => gạch 1, 3, 4.
+ * - Khi có dấu phân cách (khoảng trắng, phẩy, chấm, gạch ngang) hoặc >= 10 ứng cử viên: "1 10" => gạch 1, 10.
+ * - Phát hiện ký tự lạ hoặc STT vượt quá danh sách ứng cử viên để chặn nhập nhầm.
+ */
+export function parseStrikeExpression(
+  rawInput: string,
+  candidates: Candidate[],
+  quota: number
+): StrikeParseResult {
+  const raw = rawInput.trim().toLowerCase();
+
+  if (candidates.length === 0) {
+    return {
+      mode: "syntax_error",
+      struckNumbers: [],
+      electedCandidates: [],
+      isValid: false,
+      reason: "khac",
+      inputError: "Chưa có ứng cử viên nào để kiểm phiếu.",
+    };
+  }
+
+  if (raw === "e" || raw === "0") {
+    return {
+      mode: "invalid_manual",
+      struckNumbers: [],
+      electedCandidates: [],
+      isValid: false,
+      reason: "khong_dung_mau",
+    };
+  }
+
+  if (raw.length > 0 && /[^0-9\s,.\-]/.test(raw)) {
+    return {
+      mode: "syntax_error",
+      struckNumbers: [],
+      electedCandidates: [],
+      isValid: false,
+      inputError:
+        "Ký tự không hợp lệ. Chỉ nhập STT ứng cử viên bị gạch (1.." +
+        candidates.length +
+        ") hoặc nhập e / 0 cho phiếu hỏng.",
+    };
+  }
+
+  const struckSet = new Set<number>();
+  if (raw.length > 0) {
+    const hasSeparators = /[\s,.\-]/.test(raw);
+    const tokens =
+      hasSeparators || candidates.length >= 10
+        ? raw.split(/[\s,.\-]+/).filter(Boolean)
+        : raw.split("");
+
+    for (const token of tokens) {
+      const num = Number(token);
+      if (!Number.isInteger(num) || num < 1 || num > candidates.length) {
+        return {
+          mode: "syntax_error",
+          struckNumbers: [],
+          electedCandidates: [],
+          isValid: false,
+          inputError: `STT "${token}" không hợp lệ (danh sách hiện có ${candidates.length} ứng cử viên từ 1 đến ${candidates.length}).`,
+        };
+      }
+      struckSet.add(num);
+    }
+  }
+
+  const electedCandidates = candidates.filter(
+    (_, idx) => !struckSet.has(idx + 1)
+  );
+
+  let isValid = true;
+  let reason: InvalidReason | undefined;
+
+  if (electedCandidates.length === 0) {
+    isValid = false;
+    reason = "gach_het";
+  } else if (electedCandidates.length > quota) {
+    isValid = false;
+    reason = "bau_qua_so_luong";
+  }
+
+  return {
+    mode: "strike",
+    struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
+    electedCandidates,
+    isValid,
+    reason,
   };
 }

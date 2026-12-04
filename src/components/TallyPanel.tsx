@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -23,16 +23,17 @@ import {
 } from "lucide-react";
 import {
   BallotRecord,
-  Candidate,
   ElectionState,
   INVALID_REASON_LABELS,
   InvalidReason,
   PositionType,
   SystemUser,
+  TallyMode,
 } from "@/types/election";
 import {
   computePositionResult,
   evaluateElectionSchedule,
+  parseStrikeExpression,
 } from "@/lib/election-rules";
 import { canTallyPosition } from "@/lib/permissions";
 import { exportMau02Docx } from "@/lib/docx-export";
@@ -40,63 +41,53 @@ import { exportMau02Docx } from "@/lib/docx-export";
 interface TallyPanelProps {
   state: ElectionState;
   currentUser?: SystemUser;
+  villageSlug?: string;
   onChange: (next: ElectionState) => void;
+  onAddBallots?: (position: PositionType, ballots: BallotRecord[]) => void;
+  onDeleteBallot?: (
+    position: PositionType,
+    mode: "one" | "last" | "reset",
+    ballotId?: string
+  ) => void;
+  onUpdateManualTally?: (
+    position: PositionType,
+    patch: {
+      tallyMode?: TallyMode;
+      receivedBallots?: number;
+      spoiledBallots?: number;
+      issuedBallots?: number;
+      syncIssuedWithVoters?: boolean;
+      quota?: number;
+    }
+  ) => void;
+  syncPendingCount?: number;
+  syncErrorMsg?: string | null;
 }
 
 type TallySubTab = "fast_strike" | "batch";
 
-function parseStrikeExpression(
-  rawInput: string,
-  candidates: Candidate[],
-  quota: number
-) {
-  const raw = rawInput.trim().toLowerCase();
-  if (raw === "e" || raw === "0") {
-    return {
-      mode: "invalid_manual" as const,
-      struckNumbers: [] as number[],
-      electedCandidates: [] as Candidate[],
-      isValid: false,
-      reason: "khong_dung_mau" as InvalidReason,
-    };
+function generateBallotId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
   }
-
-  const struckSet = new Set<number>();
-  for (const ch of raw) {
-    if (ch >= "1" && ch <= "9") {
-      const num = Number(ch);
-      if (num <= candidates.length) {
-        struckSet.add(num);
-      }
-    }
-  }
-
-  const electedCandidates = candidates.filter((_, idx) => !struckSet.has(idx + 1));
-
-  let isValid = true;
-  let reason: InvalidReason | undefined;
-
-  if (candidates.length === 0) {
-    isValid = false;
-    reason = "khac";
-  } else if (electedCandidates.length === 0) {
-    isValid = false;
-    reason = "gach_het";
-  } else if (electedCandidates.length > quota) {
-    isValid = false;
-    reason = "bau_qua_so_luong";
-  }
-
-  return {
-    mode: "strike" as const,
-    struckNumbers: Array.from(struckSet).sort((a, b) => a - b),
-    electedCandidates,
-    isValid,
-    reason,
-  };
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
-export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
+export function TallyPanel({
+  state,
+  currentUser,
+  villageSlug,
+  onChange,
+  onAddBallots,
+  onDeleteBallot,
+  onUpdateManualTally,
+  syncPendingCount = 0,
+  syncErrorMsg = null,
+}: TallyPanelProps) {
   const [activePosition, setActivePosition] = useState<PositionType>(
     currentUser?.role === "EDITOR" && currentUser.scope === "bttnd"
       ? "bttnd"
@@ -105,6 +96,8 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
   const [subTab, setSubTab] = useState<TallySubTab>("fast_strike");
   const [strikeInput, setStrikeInput] = useState("");
   const [armedConfirm, setArmedConfirm] = useState(false);
+  const [oneEnterSubmit, setOneEnterSubmit] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [invalidReason, setInvalidReason] =
     useState<InvalidReason>("khong_dung_mau");
   const [batchCount, setBatchCount] = useState(10);
@@ -127,18 +120,24 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
     activePosition,
     config.systemLocked
   );
-  const roleDeniedReason =
-    currentUser?.role === "VIEWER"
-      ? "Tài khoản quyền Chỉ xem (VIEWER) không được phép nhập kiểm phiếu."
-      : !canTallyCurrent && currentUser?.role === "EDITOR"
-      ? `Tài khoản của bạn được phân quyền kiểm phiếu mục ${
-          currentUser.scope === "truong_thon"
-            ? "Trưởng thôn"
-            : "Ban Thanh tra nhân dân"
-        }, không được nhập mục này.`
-      : null;
+  const roleDeniedReason = config.systemLocked
+    ? "Hệ thống thôn đã khóa chốt dữ liệu. Chỉ Quản trị viên (ADMIN) mới có thể mở khóa tại mục Hệ thống."
+    : currentUser?.role === "VIEWER"
+    ? "Tài khoản quyền Chỉ xem (VIEWER) không được phép nhập kiểm phiếu."
+    : !canTallyCurrent && currentUser?.role === "EDITOR"
+    ? `Tài khoản của bạn được phân quyền kiểm phiếu mục ${
+        currentUser.scope === "truong_thon"
+          ? "Trưởng thôn"
+          : "Ban Thanh tra nhân dân"
+      }, không được nhập mục này.`
+    : !canTallyCurrent
+    ? "Tài khoản của bạn không có quyền thao tác kiểm phiếu."
+    : null;
 
   const isLocked = !schedule.canTally || !canTallyCurrent;
+  const canUnlockSchedule =
+    canTallyCurrent &&
+    (currentUser?.role === "ADMIN" || currentUser?.role === "MANAGER");
 
   const result = computePositionResult(
     activePosition,
@@ -149,7 +148,6 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
     state.households
   );
 
-  // Parse strike-out input using shared helper
   const strikePreview = useMemo(
     () => parseStrikeExpression(strikeInput, posCfg.candidates, result.quota),
     [strikeInput, posCfg.candidates, result.quota]
@@ -161,13 +159,38 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
     [batchStrikeInput, posCfg.candidates, result.quota]
   );
 
-  const commitStrikeBallot = () => {
-    if (isLocked || ballots.length >= result.issuedBallots) return;
+  const pushNewBallots = useCallback(
+    (newBallots: BallotRecord[]) => {
+      if (onAddBallots) {
+        onAddBallots(activePosition, newBallots);
+      } else {
+        onChange({
+          ...state,
+          tallyMode: {
+            ...state.tallyMode,
+            [activePosition]: "ballot",
+          },
+          ballots: {
+            ...state.ballots,
+            [activePosition]: [...ballots, ...newBallots],
+          },
+        });
+      }
+    },
+    [activePosition, ballots, onAddBallots, onChange, state]
+  );
+
+  const commitStrikeBallot = useCallback(() => {
+    if (
+      isLocked ||
+      ballots.length >= result.issuedBallots ||
+      strikePreview.mode === "syntax_error"
+    ) {
+      return;
+    }
 
     const nextBallot: BallotRecord = {
-      id: `${activePosition}-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 6)}`,
+      id: generateBallotId(),
       index: ballots.length + 1,
       position: activePosition,
       isValid: strikePreview.isValid,
@@ -183,26 +206,25 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
       timestamp: Date.now(),
     };
 
-    onChange({
-      ...state,
-      tallyMode: {
-        ...state.tallyMode,
-        [activePosition]: "ballot",
-      },
-      ballots: {
-        ...state.ballots,
-        [activePosition]: [...ballots, nextBallot],
-      },
-    });
+    pushNewBallots([nextBallot]);
     setStrikeInput("");
     setArmedConfirm(false);
     inputRef.current?.focus();
-  };
+  }, [
+    activePosition,
+    ballots.length,
+    invalidReason,
+    isLocked,
+    pushNewBallots,
+    result.issuedBallots,
+    strikePreview,
+  ]);
 
   const handleStrikeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      if (armedConfirm) {
+      if (strikePreview.mode === "syntax_error") return;
+      if (oneEnterSubmit || armedConfirm) {
         commitStrikeBallot();
       } else {
         setArmedConfirm(true);
@@ -213,9 +235,19 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
   };
 
   const toggleDigitInInput = (digit: number) => {
+    if (isLocked) return;
     const s = String(digit);
     setArmedConfirm(false);
     setStrikeInput((prev) => {
+      if (posCfg.candidates.length >= 10) {
+        const parts = prev
+          .split(/[\s,.\-]+/)
+          .map((p) => p.trim())
+          .filter((p) => /^\d+$/.test(p));
+        const exists = parts.includes(s);
+        const nextParts = exists ? parts.filter((p) => p !== s) : [...parts, s];
+        return nextParts.join(" ");
+      }
       const clean = prev.replace(/[^1-9]/g, "");
       if (clean.includes(s)) {
         return clean.replaceAll(s, "");
@@ -225,60 +257,120 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
     inputRef.current?.focus();
   };
 
-  const undoLastBallot = () => {
-    if (ballots.length === 0) return;
-    onChange({
-      ...state,
-      ballots: {
-        ...state.ballots,
-        [activePosition]: ballots.slice(0, -1),
-      },
-    });
-  };
+  const undoLastBallot = useCallback(() => {
+    if (isLocked || ballots.length === 0) return;
+    if (onDeleteBallot) {
+      onDeleteBallot(activePosition, "last");
+    } else {
+      onChange({
+        ...state,
+        ballots: {
+          ...state.ballots,
+          [activePosition]: ballots.slice(0, -1),
+        },
+      });
+    }
+  }, [activePosition, ballots, isLocked, onChange, onDeleteBallot, state]);
 
   const resetPositionTally = () => {
-    onChange({
-      ...state,
-      ballots: {
-        ...state.ballots,
-        [activePosition]: [],
-      },
-      manualTally: {
-        ...state.manualTally,
-        [activePosition]: {
-          ...manualTally,
-          collectedBallots: 0,
-          validBallots: 0,
-          invalidBallots: 0,
-          candidateVotes: {},
+    if (isLocked) return;
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    if (onDeleteBallot) {
+      onDeleteBallot(activePosition, "reset");
+    } else {
+      onChange({
+        ...state,
+        ballots: {
+          ...state.ballots,
+          [activePosition]: [],
         },
-      },
-    });
+        manualTally: {
+          ...state.manualTally,
+          [activePosition]: {
+            ...manualTally,
+            collectedBallots: 0,
+            validBallots: 0,
+            invalidBallots: 0,
+            candidateVotes: {},
+          },
+        },
+      });
+    }
+    setConfirmReset(false);
     setStrikeInput("");
     setArmedConfirm(false);
   };
 
   const deleteSpecificBallot = (id: string) => {
-    const next = ballots
-      .filter((b) => b.id !== id)
-      .map((b, i) => ({ ...b, index: i + 1 }));
-    onChange({
-      ...state,
-      ballots: {
-        ...state.ballots,
-        [activePosition]: next,
-      },
-    });
+    if (isLocked) return;
+    if (onDeleteBallot) {
+      onDeleteBallot(activePosition, "one", id);
+    } else {
+      const next = ballots
+        .filter((b) => b.id !== id)
+        .map((b, i) => ({ ...b, index: i + 1 }));
+      onChange({
+        ...state,
+        ballots: {
+          ...state.ballots,
+          [activePosition]: next,
+        },
+      });
+    }
   };
 
-  const updateManual = (patch: Partial<typeof manualTally>) => {
+  const updateManual = (patch: {
+    tallyMode?: TallyMode;
+    receivedBallots?: number;
+    spoiledBallots?: number;
+    issuedBallots?: number;
+    syncIssuedWithVoters?: boolean;
+    quota?: number;
+  }) => {
+    if (!canTallyCurrent || config.systemLocked) return;
+    if (onUpdateManualTally) {
+      onUpdateManualTally(activePosition, patch);
+      return;
+    }
+    const nextPosCfg =
+      activePosition === "bttnd" && typeof patch.quota === "number"
+        ? {
+            ...posCfg,
+            quota: Math.max(1, Math.min(11, Math.floor(patch.quota))),
+          }
+        : posCfg;
+
     onChange({
       ...state,
+      config: {
+        ...config,
+        ...(typeof patch.syncIssuedWithVoters === "boolean"
+          ? { syncIssuedWithVoters: patch.syncIssuedWithVoters }
+          : {}),
+        positions: {
+          ...config.positions,
+          [activePosition]: nextPosCfg,
+        },
+      },
+      tallyMode: patch.tallyMode
+        ? { ...state.tallyMode, [activePosition]: patch.tallyMode }
+        : state.tallyMode,
       manualTally: {
         ...state.manualTally,
         [activePosition]: {
           ...manualTally,
-          ...patch,
+          ...(typeof patch.receivedBallots === "number"
+            ? { receivedBallots: patch.receivedBallots }
+            : {}),
+          ...(typeof patch.spoiledBallots === "number"
+            ? { spoiledBallots: patch.spoiledBallots }
+            : {}),
+          ...(typeof patch.issuedBallots === "number"
+            ? { issuedBallots: patch.issuedBallots }
+            : {}),
         },
       },
     });
@@ -288,7 +380,9 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
   const received = manualTally.receivedBallots ?? config.totalHouseholds;
   const spoiled = manualTally.spoiledBallots ?? 0;
   const issued = result.issuedBallots;
-  const remaining = Math.max(0, received - issued - spoiled);
+  const rawRemaining = received - issued - spoiled;
+  const remaining = Math.max(0, rawRemaining);
+  const isNegativeRemaining = rawRemaining < 0;
   const remainingToTally = Math.max(0, issued - ballots.length);
   const isAtIssuedLimit = ballots.length >= issued;
 
@@ -306,36 +400,33 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
   const isSingleCandidate = posCfg.candidates.length === 1;
   const singleCandidate = isSingleCandidate ? posCfg.candidates[0] : null;
 
-  const commitSingleChoice = (
-    choice: "dong_y" | "khong_dong_y" | "khong_hop_le"
-  ) => {
-    if (isLocked || !singleCandidate || isAtIssuedLimit) return;
-    const isValid = choice !== "khong_hop_le";
-    const nextBallot: BallotRecord = {
-      id: `${activePosition}-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 6)}`,
-      index: ballots.length + 1,
-      position: activePosition,
-      isValid,
-      voteChoice: isValid ? choice : undefined,
-      invalidReason: isValid ? undefined : invalidReason,
-      selectedCandidateIds: choice === "dong_y" ? [singleCandidate.id] : [],
-      timestamp: Date.now(),
-    };
+  const commitSingleChoice = useCallback(
+    (choice: "dong_y" | "khong_dong_y" | "khong_hop_le") => {
+      if (isLocked || !singleCandidate || ballots.length >= issued) return;
+      const isValid = choice !== "khong_hop_le";
+      const nextBallot: BallotRecord = {
+        id: generateBallotId(),
+        index: ballots.length + 1,
+        position: activePosition,
+        isValid,
+        voteChoice: isValid ? choice : undefined,
+        invalidReason: isValid ? undefined : invalidReason,
+        selectedCandidateIds: choice === "dong_y" ? [singleCandidate.id] : [],
+        timestamp: Date.now(),
+      };
 
-    onChange({
-      ...state,
-      tallyMode: {
-        ...state.tallyMode,
-        [activePosition]: "ballot",
-      },
-      ballots: {
-        ...state.ballots,
-        [activePosition]: [...ballots, nextBallot],
-      },
-    });
-  };
+      pushNewBallots([nextBallot]);
+    },
+    [
+      activePosition,
+      ballots.length,
+      invalidReason,
+      isLocked,
+      issued,
+      pushNewBallots,
+      singleCandidate,
+    ]
+  );
 
   useEffect(() => {
     if (subTab !== "fast_strike" || !isSingleCandidate || isLocked) return;
@@ -366,7 +457,19 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  });
+  }, [
+    subTab,
+    isSingleCandidate,
+    isLocked,
+    commitSingleChoice,
+    undoLastBallot,
+  ]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const t = setTimeout(() => setConfirmReset(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmReset]);
 
   const singleAgreeCount = ballots.filter(
     (b) => b.isValid && b.selectedCandidateIds.length > 0
@@ -376,7 +479,14 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
   ).length;
 
   const commitBatchBallots = () => {
-    if (isLocked || batchCount <= 0 || batchCount > remainingToTally) return;
+    if (
+      isLocked ||
+      batchCount <= 0 ||
+      batchCount > remainingToTally ||
+      (!isSingleCandidate && batchPreview.mode === "syntax_error")
+    ) {
+      return;
+    }
     const now = Date.now();
     const startIdx = ballots.length;
     const generated: BallotRecord[] = [];
@@ -385,7 +495,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
       if (isSingleCandidate && singleCandidate) {
         const isValid = batchSingleChoice !== "khong_hop_le";
         generated.push({
-          id: `${activePosition}-b-${now}-${i}`,
+          id: generateBallotId(),
           index: startIdx + i + 1,
           position: activePosition,
           isValid,
@@ -397,7 +507,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
         });
       } else {
         generated.push({
-          id: `${activePosition}-b-${now}-${i}`,
+          id: generateBallotId(),
           index: startIdx + i + 1,
           position: activePosition,
           isValid: batchPreview.isValid,
@@ -415,17 +525,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
       }
     }
 
-    onChange({
-      ...state,
-      tallyMode: {
-        ...state.tallyMode,
-        [activePosition]: "ballot",
-      },
-      ballots: {
-        ...state.ballots,
-        [activePosition]: [...ballots, ...generated],
-      },
-    });
+    pushNewBallots(generated);
     setBatchStrikeInput("");
   };
 
@@ -463,6 +563,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                   setActivePosition(pos);
                   setStrikeInput("");
                   setArmedConfirm(false);
+                  setConfirmReset(false);
                 }}
                 className={`rounded-lg px-4 py-2 text-xs font-bold transition ${
                   active
@@ -478,6 +579,23 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
           })}
         </div>
       </div>
+
+      {/* Sync status bar */}
+      {(syncPendingCount > 0 || syncErrorMsg) && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+            syncErrorMsg
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-sky-200 bg-sky-50 text-sky-800"
+          }`}
+        >
+          <span>
+            {syncErrorMsg
+              ? `Lỗi đồng bộ kiểm phiếu: ${syncErrorMsg}`
+              : `Đang đồng bộ ${syncPendingCount} phiếu lên máy chủ...`}
+          </span>
+        </div>
+      )}
 
       {/* Validation Errors */}
       {result.validationErrors.length > 0 && (
@@ -593,7 +711,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                         config.electionEndTime || "11:30"
                       }).`}
                   </p>
-                  {!roleDeniedReason && (
+                  {!roleDeniedReason && canUnlockSchedule && (
                     <>
                       <div className="rounded-xl border border-white/15 bg-black/25 p-3 text-xs text-rose-100">
                         <ul className="list-disc space-y-1 pl-4">
@@ -650,10 +768,9 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                 type="button"
                 onClick={() => {
                   setSubTab("fast_strike");
-                  onChange({
-                    ...state,
-                    tallyMode: { ...state.tallyMode, [activePosition]: "ballot" },
-                  });
+                  if (tallyMode !== "ballot" && canTallyCurrent && !config.systemLocked) {
+                    updateManual({ tallyMode: "ballot" });
+                  }
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
                   subTab === "fast_strike"
@@ -829,13 +946,34 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
 
                   <button
                     type="button"
-                    disabled={isLocked}
+                    disabled={
+                      isLocked || strikePreview.mode === "syntax_error"
+                    }
                     onClick={commitStrikeBallot}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-600"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
                     {armedConfirm ? "Enter lần nữa để lưu!" : "Xác nhận"}
                   </button>
+                </div>
+
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={oneEnterSubmit}
+                      onChange={(e) => {
+                        setOneEnterSubmit(e.target.checked);
+                        setArmedConfirm(false);
+                      }}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                    Lưu nhanh chỉ với 1 lần nhấn Enter
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    Còn lại chưa kiểm: <strong>{remainingToTally}</strong> /{" "}
+                    {issued} phiếu
+                  </span>
                 </div>
 
                 {/* Clickable candidate strike-out chips */}
@@ -862,7 +1000,11 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
 
                 {/* Live Preview */}
                 <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs">
-                  {strikePreview.mode === "invalid_manual" ? (
+                  {strikePreview.mode === "syntax_error" ? (
+                    <span className="font-bold text-rose-700">
+                      ⚠ {strikePreview.inputError}
+                    </span>
+                  ) : strikePreview.mode === "invalid_manual" ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-rose-700">
                       <span className="font-bold">
                         Phiếu không hợp lệ (đánh dấu bằng phím e / 0)
@@ -1045,7 +1187,11 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                 {/* Preview for multi-candidate batch */}
                 {!isSingleCandidate && (
                   <div className="mb-3 rounded-xl border border-amber-200 bg-white px-3.5 py-2 text-xs">
-                    {batchPreview.mode === "invalid_manual" ? (
+                    {batchPreview.mode === "syntax_error" ? (
+                      <span className="font-bold text-rose-700">
+                        ⚠ {batchPreview.inputError}
+                      </span>
+                    ) : batchPreview.mode === "invalid_manual" ? (
                       <span className="font-bold text-rose-700">
                         ✕ Lô {batchCount} phiếu sẽ được ghi nhận là Phiếu không hợp
                         lệ.
@@ -1074,7 +1220,10 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                 <button
                   type="button"
                   disabled={
-                    isLocked || isAtIssuedLimit || batchCount > remainingToTally
+                    isLocked ||
+                    isAtIssuedLimit ||
+                    batchCount > remainingToTally ||
+                    (!isSingleCandidate && batchPreview.mode === "syntax_error")
                   }
                   onClick={commitBatchBallots}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-4 py-3 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1128,21 +1277,15 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                 type="number"
                 min={1}
                 max={11}
-                disabled={activePosition === "truong_thon"}
+                disabled={
+                  activePosition === "truong_thon" ||
+                  !canTallyCurrent ||
+                  config.systemLocked
+                }
                 value={result.quota}
                 onChange={(e) =>
-                  onChange({
-                    ...state,
-                    config: {
-                      ...config,
-                      positions: {
-                        ...config.positions,
-                        [activePosition]: {
-                          ...posCfg,
-                          quota: Math.max(1, Number(e.target.value) || 1),
-                        },
-                      },
-                    },
+                  updateManual({
+                    quota: Math.max(1, Number(e.target.value) || 1),
                   })
                 }
                 className="w-28 rounded-xl border-2 border-sky-300 bg-white py-1.5 text-center text-sm font-extrabold text-slate-900 focus:outline-none disabled:border-slate-200 disabled:bg-slate-50"
@@ -1159,13 +1302,14 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
               <input
                 type="number"
                 min={0}
+                disabled={!canTallyCurrent || config.systemLocked}
                 value={received}
                 onChange={(e) =>
                   updateManual({
                     receivedBallots: Math.max(0, Number(e.target.value) || 0),
                   })
                 }
-                className="w-28 rounded-xl border border-slate-200 bg-white py-1.5 text-center text-sm font-extrabold text-slate-800 focus:border-blue-500 focus:outline-none"
+                className="w-28 rounded-xl border border-slate-200 bg-white py-1.5 text-center text-sm font-extrabold text-slate-800 focus:border-blue-500 focus:outline-none disabled:bg-slate-50"
               />
             </div>
 
@@ -1176,13 +1320,14 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
               <input
                 type="number"
                 min={0}
+                disabled={!canTallyCurrent || config.systemLocked}
                 value={spoiled}
                 onChange={(e) =>
                   updateManual({
                     spoiledBallots: Math.max(0, Number(e.target.value) || 0),
                   })
                 }
-                className="w-28 rounded-xl border border-rose-200 bg-rose-50/70 py-1.5 text-center text-sm font-extrabold text-rose-700 focus:border-rose-400 focus:outline-none"
+                className="w-28 rounded-xl border border-rose-200 bg-rose-50/70 py-1.5 text-center text-sm font-extrabold text-rose-700 focus:border-rose-400 focus:outline-none disabled:opacity-60"
               />
             </div>
 
@@ -1190,10 +1335,22 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
               <span className="text-xs font-bold text-slate-700">
                 ▸ Số phiếu còn lại:
               </span>
-              <div className="w-28 rounded-xl border border-slate-200 bg-slate-50 py-1.5 text-center text-sm font-extrabold text-slate-800">
+              <div
+                className={`w-28 rounded-xl border py-1.5 text-center text-sm font-extrabold ${
+                  isNegativeRemaining
+                    ? "border-rose-300 bg-rose-50 text-rose-700"
+                    : "border-slate-200 bg-slate-50 text-slate-800"
+                }`}
+              >
                 {remaining}
               </div>
             </div>
+            {isNegativeRemaining && (
+              <div className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700">
+                ⚠ Số phiếu phát ra + đổi hỏng ({issued + spoiled}) đang lớn hơn
+                số phiếu nhận vào ({received}).
+              </div>
+            )}
           </div>
 
           {/* Card 3: Issued / Collected / Valid / Invalid */}
@@ -1215,15 +1372,10 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                 <label className="mt-0.5 flex cursor-pointer items-center gap-1.5 text-[10px] font-medium text-slate-500">
                   <input
                     type="checkbox"
+                    disabled={!canTallyCurrent || config.systemLocked}
                     checked={syncIssued}
                     onChange={(e) =>
-                      onChange({
-                        ...state,
-                        config: {
-                          ...config,
-                          syncIssuedWithVoters: e.target.checked,
-                        },
-                      })
+                      updateManual({ syncIssuedWithVoters: e.target.checked })
                     }
                     className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
                   />
@@ -1233,7 +1385,7 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
               <input
                 type="number"
                 min={0}
-                disabled={syncIssued}
+                disabled={syncIssued || !canTallyCurrent || config.systemLocked}
                 value={issued}
                 onChange={(e) =>
                   updateManual({
@@ -1326,17 +1478,24 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
+              disabled={isLocked || ballots.length === 0}
               onClick={resetPositionTally}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50"
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                confirmReset
+                  ? "border-rose-500 bg-rose-600 text-white hover:bg-rose-700"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Kiểm phiếu lại
+              {confirmReset
+                ? `Bấm lần nữa để xóa (${ballots.length})`
+                : "Kiểm phiếu lại"}
             </button>
             <button
               type="button"
               onClick={undoLastBallot}
-              disabled={ballots.length === 0}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 shadow-xs hover:bg-rose-100 disabled:opacity-45"
+              disabled={isLocked || ballots.length === 0}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 shadow-xs hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Undo2 className="h-3.5 w-3.5" />
               Xóa phiếu cuối cùng
@@ -1346,7 +1505,11 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
           {/* Export & Presenter shortcuts */}
           <div className="grid grid-cols-2 gap-3">
             <a
-              href="/present"
+              href={
+                villageSlug
+                  ? `/present?village=${encodeURIComponent(villageSlug)}`
+                  : "/present"
+              }
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
@@ -1433,8 +1596,9 @@ export function TallyPanel({ state, currentUser, onChange }: TallyPanelProps) {
                       </span>
                       <button
                         type="button"
+                        disabled={isLocked}
                         onClick={() => deleteSpecificBallot(b.id)}
-                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
                         title="Xóa phiếu này"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

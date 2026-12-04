@@ -23,7 +23,14 @@ import {
   Users,
   Vote,
 } from "lucide-react";
-import { ElectionState, SystemUser, VillageTenant } from "@/types/election";
+import {
+  BallotRecord,
+  ElectionState,
+  PositionType,
+  SystemUser,
+  TallyMode,
+  VillageTenant,
+} from "@/types/election";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import {
   AppNavKey,
@@ -33,7 +40,9 @@ import {
 } from "@/lib/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
+  addBallotsBatchApi,
   checkInHouseholdsBatch,
+  deleteBallotApi,
   loadElectionState,
   loadVillageBySlug,
   loadVillagesRegistry,
@@ -41,6 +50,7 @@ import {
   saveLocalOnlyElectionState,
   setActiveVillageId,
   subscribeElectionState,
+  updateManualTallyApi,
 } from "@/lib/storage";
 import { DashboardPanel } from "@/components/DashboardPanel";
 import { SetupPanel } from "@/components/SetupPanel";
@@ -110,6 +120,20 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFlushingRef = useRef(false);
 
+  const [ballotSyncPendingCount, setBallotSyncPendingCount] = useState(0);
+  const [ballotSyncErrorMsg, setBallotSyncErrorMsg] = useState<string | null>(
+    null
+  );
+  const pendingBallotsRef = useRef<{
+    truong_thon: BallotRecord[];
+    bttnd: BallotRecord[];
+  }>({ truong_thon: [], bttnd: [] });
+  const pendingBallotDeletesRef = useRef<Set<string>>(new Set());
+  const ballotFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const isFlushingBallotsRef = useRef(false);
+
   useEffect(() => {
     let unsub: (() => void) | undefined;
 
@@ -154,16 +178,50 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       setState(initialState);
       unsub = subscribeElectionState((next) => {
         setState((prev) => {
-          // Preserve any local check-ins that haven't finished flushing to server yet
-          if (!prev || pendingCheckInsRef.current.size === 0) return next;
-          const mergedHouseholds = next.households.map((h) => {
-            if (pendingCheckInsRef.current.has(h.id)) {
-              const localChecked = pendingCheckInsRef.current.get(h.id)!;
-              return { ...h, checkedIn: localChecked };
-            }
-            return h;
-          });
-          return { ...next, households: mergedHouseholds };
+          if (!prev) return next;
+          const hasPendingCheckins = pendingCheckInsRef.current.size > 0;
+          const hasPendingBallots =
+            pendingBallotsRef.current.truong_thon.length > 0 ||
+            pendingBallotsRef.current.bttnd.length > 0 ||
+            pendingBallotDeletesRef.current.size > 0;
+          if (!hasPendingCheckins && !hasPendingBallots) return next;
+
+          const mergedHouseholds = hasPendingCheckins
+            ? next.households.map((h) => {
+                if (pendingCheckInsRef.current.has(h.id)) {
+                  return {
+                    ...h,
+                    checkedIn: pendingCheckInsRef.current.get(h.id)!,
+                  };
+                }
+                return h;
+              })
+            : next.households;
+
+          const mergePositionBallots = (pos: PositionType) => {
+            const remoteFiltered = next.ballots[pos].filter(
+              (b) => !pendingBallotDeletesRef.current.has(b.id)
+            );
+            const remoteIds = new Set(remoteFiltered.map((b) => b.id));
+            const pendingOnly = pendingBallotsRef.current[pos].filter(
+              (b) => !remoteIds.has(b.id)
+            );
+            return [...remoteFiltered, ...pendingOnly].map((b, i) => ({
+              ...b,
+              index: i + 1,
+            }));
+          };
+
+          return {
+            ...next,
+            households: mergedHouseholds,
+            ballots: hasPendingBallots
+              ? {
+                  truong_thon: mergePositionBallots("truong_thon"),
+                  bttnd: mergePositionBallots("bttnd"),
+                }
+              : next.ballots,
+          };
         });
       }, found.id);
     }
@@ -293,6 +351,242 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       flushTimerRef.current = setTimeout(() => {
         void flushPendingCheckIns(village.id);
       }, 150);
+    }
+  };
+
+  const countPendingBallots = () =>
+    pendingBallotsRef.current.truong_thon.length +
+    pendingBallotsRef.current.bttnd.length;
+
+  const flushPendingBallots = async (targetVillageId: string) => {
+    if (isFlushingBallotsRef.current || countPendingBallots() === 0) return;
+    isFlushingBallotsRef.current = true;
+    try {
+      for (const pos of ["truong_thon", "bttnd"] as const) {
+        while (pendingBallotsRef.current[pos].length > 0) {
+          const batch = [...pendingBallotsRef.current[pos]];
+          try {
+            await addBallotsBatchApi(targetVillageId, pos, batch);
+            const sentIds = new Set(batch.map((b) => b.id));
+            pendingBallotsRef.current[pos] = pendingBallotsRef.current[
+              pos
+            ].filter((b) => !sentIds.has(b.id));
+            setBallotSyncErrorMsg(null);
+          } catch (err) {
+            setBallotSyncErrorMsg(
+              err instanceof Error
+                ? err.message
+                : "Lỗi đồng bộ phiếu bầu lên máy chủ."
+            );
+            return;
+          }
+        }
+      }
+    } finally {
+      isFlushingBallotsRef.current = false;
+      setBallotSyncPendingCount(countPendingBallots());
+    }
+  };
+
+  const handleAddBallots = (
+    position: PositionType,
+    newBallots: BallotRecord[]
+  ) => {
+    if (newBallots.length === 0) return;
+    setBallotSyncErrorMsg(null);
+    let stampedBallots: BallotRecord[] = [];
+
+    setState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.ballots[position];
+      const baseIndex = existing.length;
+      stampedBallots = newBallots.map((b, idx) => ({
+        ...b,
+        index: baseIndex + idx + 1,
+      }));
+      const nextState: ElectionState = {
+        ...prev,
+        tallyMode: {
+          ...prev.tallyMode,
+          [position]: "ballot",
+        },
+        ballots: {
+          ...prev.ballots,
+          [position]: [...existing, ...stampedBallots],
+        },
+      };
+      void saveLocalOnlyElectionState(nextState, village.id);
+      return nextState;
+    });
+
+    if (isSupabaseConfigured() && stampedBallots.length > 0) {
+      pendingBallotsRef.current[position].push(...stampedBallots);
+      setBallotSyncPendingCount(countPendingBallots());
+      if (ballotFlushTimerRef.current) clearTimeout(ballotFlushTimerRef.current);
+      ballotFlushTimerRef.current = setTimeout(() => {
+        void flushPendingBallots(village.id);
+      }, 150);
+    }
+  };
+
+  const handleDeleteBallot = (
+    position: PositionType,
+    mode: "one" | "last" | "reset",
+    ballotId?: string
+  ) => {
+    setBallotSyncErrorMsg(null);
+    let targetDeletedId = ballotId;
+    let onlyRemovedFromPending = false;
+
+    setState((prev) => {
+      if (!prev) return prev;
+      const currentList = prev.ballots[position];
+      let nextList: BallotRecord[] = currentList;
+
+      if (mode === "reset") {
+        nextList = [];
+        pendingBallotsRef.current[position] = [];
+      } else if (mode === "last") {
+        if (currentList.length === 0) return prev;
+        const last = currentList[currentList.length - 1];
+        targetDeletedId = last.id;
+        nextList = currentList.slice(0, -1);
+      } else if (mode === "one" && ballotId) {
+        nextList = currentList
+          .filter((b) => b.id !== ballotId)
+          .map((b, i) => ({ ...b, index: i + 1 }));
+      }
+
+      if (targetDeletedId) {
+        const pendingIdx = pendingBallotsRef.current[position].findIndex(
+          (b) => b.id === targetDeletedId
+        );
+        if (pendingIdx !== -1) {
+          pendingBallotsRef.current[position].splice(pendingIdx, 1);
+          onlyRemovedFromPending = true;
+        }
+      }
+
+      const nextState: ElectionState = {
+        ...prev,
+        ballots: {
+          ...prev.ballots,
+          [position]: nextList,
+        },
+        ...(mode === "reset"
+          ? {
+              manualTally: {
+                ...prev.manualTally,
+                [position]: {
+                  ...prev.manualTally[position],
+                  collectedBallots: 0,
+                  validBallots: 0,
+                  invalidBallots: 0,
+                  candidateVotes: {},
+                },
+              },
+            }
+          : {}),
+      };
+      void saveLocalOnlyElectionState(nextState, village.id);
+      return nextState;
+    });
+
+    setBallotSyncPendingCount(countPendingBallots());
+
+    if (isSupabaseConfigured() && !onlyRemovedFromPending) {
+      const opId = targetDeletedId;
+      if (opId) pendingBallotDeletesRef.current.add(opId);
+      void (async () => {
+        try {
+          if (mode !== "reset") {
+            await flushPendingBallots(village.id);
+          }
+          await deleteBallotApi(village.id, {
+            position,
+            mode: mode === "last" && opId ? "one" : mode,
+            ballotId: opId,
+          });
+        } catch (err) {
+          setBallotSyncErrorMsg(
+            err instanceof Error
+              ? err.message
+              : "Lỗi xóa phiếu bầu trên máy chủ."
+          );
+        } finally {
+          if (opId) pendingBallotDeletesRef.current.delete(opId);
+        }
+      })();
+    }
+  };
+
+  const handleUpdateManualTally = (
+    position: PositionType,
+    patch: {
+      tallyMode?: TallyMode;
+      receivedBallots?: number;
+      spoiledBallots?: number;
+      issuedBallots?: number;
+      syncIssuedWithVoters?: boolean;
+      quota?: number;
+    }
+  ) => {
+    setBallotSyncErrorMsg(null);
+    setState((prev) => {
+      if (!prev) return prev;
+      const nextPosCfg =
+        position === "bttnd" && typeof patch.quota === "number"
+          ? {
+              ...prev.config.positions.bttnd,
+              quota: Math.max(1, Math.min(11, Math.floor(patch.quota))),
+            }
+          : prev.config.positions[position];
+
+      const nextState: ElectionState = {
+        ...prev,
+        config: {
+          ...prev.config,
+          ...(typeof patch.syncIssuedWithVoters === "boolean"
+            ? { syncIssuedWithVoters: patch.syncIssuedWithVoters }
+            : {}),
+          positions: {
+            ...prev.config.positions,
+            [position]: nextPosCfg,
+          },
+        },
+        tallyMode: patch.tallyMode
+          ? { ...prev.tallyMode, [position]: patch.tallyMode }
+          : prev.tallyMode,
+        manualTally: {
+          ...prev.manualTally,
+          [position]: {
+            ...prev.manualTally[position],
+            ...(typeof patch.receivedBallots === "number"
+              ? { receivedBallots: patch.receivedBallots }
+              : {}),
+            ...(typeof patch.spoiledBallots === "number"
+              ? { spoiledBallots: patch.spoiledBallots }
+              : {}),
+            ...(typeof patch.issuedBallots === "number"
+              ? { issuedBallots: patch.issuedBallots }
+              : {}),
+          },
+        },
+      };
+      void saveLocalOnlyElectionState(nextState, village.id);
+      return nextState;
+    });
+
+    if (isSupabaseConfigured()) {
+      void updateManualTallyApi(village.id, { position, ...patch }).catch(
+        (err) => {
+          setBallotSyncErrorMsg(
+            err instanceof Error
+              ? err.message
+              : "Lỗi cập nhật số liệu bàn giao."
+          );
+        }
+      );
     }
   };
 
@@ -896,7 +1190,13 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
               <TallyPanel
                 state={state}
                 currentUser={currentUser}
+                villageSlug={village.slug}
                 onChange={handleUpdateState}
+                onAddBallots={handleAddBallots}
+                onDeleteBallot={handleDeleteBallot}
+                onUpdateManualTally={handleUpdateManualTally}
+                syncPendingCount={ballotSyncPendingCount}
+                syncErrorMsg={ballotSyncErrorMsg}
               />
             )}
           </div>

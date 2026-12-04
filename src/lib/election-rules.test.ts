@@ -4,6 +4,7 @@ import {
   computePositionResult,
   createDefaultElectionState,
   evaluateElectionSchedule,
+  parseStrikeExpression,
   validatePersonnelConflict,
   validateTallyNumbers,
 } from "./election-rules";
@@ -295,5 +296,65 @@ describe("validateTallyNumbers & validatePersonnelConflict", () => {
     state.config.tallyMembers.push("Nguyễn Văn An");
     const warnings = validatePersonnelConflict(state.config);
     expect(warnings.some((w) => w.includes("Nguyễn Văn An"))).toBe(true);
+  });
+});
+
+describe("parseStrikeExpression", () => {
+  const candidates = [
+    { id: "c1", fullName: "Ứng viên 1", birthYear: "1980", gender: "Nam" as const, residence: "Tổ 1" },
+    { id: "c2", fullName: "Ứng viên 2", birthYear: "1982", gender: "Nữ" as const, residence: "Tổ 2" },
+    { id: "c3", fullName: "Ứng viên 3", birthYear: "1985", gender: "Nam" as const, residence: "Tổ 3" },
+  ];
+
+  it("parses valid strike expression and elects remaining within quota", () => {
+    const res = parseStrikeExpression("13", candidates, 1);
+    expect(res.mode).toBe("strike");
+    expect(res.isValid).toBe(true);
+    expect(res.struckNumbers).toEqual([1, 3]);
+    expect(res.electedCandidates.map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("flags bau_qua_so_luong when fewer than needed candidates are struck", () => {
+    const res = parseStrikeExpression("1", candidates, 1);
+    expect(res.mode).toBe("strike");
+    expect(res.isValid).toBe(false);
+    expect(res.reason).toBe("bau_qua_so_luong");
+  });
+
+  it("flags gach_het when all candidates are struck", () => {
+    const res = parseStrikeExpression("123", candidates, 1);
+    expect(res.mode).toBe("strike");
+    expect(res.isValid).toBe(false);
+    expect(res.reason).toBe("gach_het");
+  });
+
+  it("handles manual invalid markers e and 0", () => {
+    expect(parseStrikeExpression("e", candidates, 1).mode).toBe("invalid_manual");
+    expect(parseStrikeExpression("0", candidates, 1).isValid).toBe(false);
+  });
+
+  it("rejects non-numeric invalid characters and out-of-range candidate indices", () => {
+    const alpha = parseStrikeExpression("abc", candidates, 1);
+    expect(alpha.mode).toBe("syntax_error");
+    expect(alpha.inputError).toBeTruthy();
+
+    const outOfRange = parseStrikeExpression("14", candidates, 1);
+    expect(outOfRange.mode).toBe("syntax_error");
+    expect(outOfRange.inputError).toContain("4");
+  });
+
+  it("supports space/comma separated indices when >= 10 candidates", () => {
+    const tenCandidates = Array.from({ length: 10 }, (_, idx) => ({
+      id: `c${idx + 1}`,
+      fullName: `Ứng viên ${idx + 1}`,
+      birthYear: "1980",
+      gender: "Nam" as const,
+      residence: "Tổ 1",
+    }));
+    const res = parseStrikeExpression("1 10", tenCandidates, 8);
+    expect(res.mode).toBe("strike");
+    expect(res.isValid).toBe(true);
+    expect(res.struckNumbers).toEqual([1, 10]);
+    expect(res.electedCandidates).toHaveLength(8);
   });
 });

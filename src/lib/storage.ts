@@ -1,5 +1,12 @@
 import { openDB, IDBPDatabase } from "idb";
-import { ElectionState, SystemUser, VillageTenant } from "@/types/election";
+import {
+  BallotRecord,
+  ElectionState,
+  PositionType,
+  SystemUser,
+  TallyMode,
+  VillageTenant,
+} from "@/types/election";
 import { createDefaultElectionState } from "@/lib/election-rules";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { subscribeVillageRealtime } from "@/lib/supabase/realtime";
@@ -535,6 +542,77 @@ export async function checkInHouseholdAtomic(
   checkedIn: boolean
 ): Promise<void> {
   await checkInHouseholdsBatch(villageId, [{ householdId, checkedIn }]);
+}
+
+export async function addBallotsBatchApi(
+  villageId: string,
+  position: PositionType,
+  ballots: BallotRecord[]
+): Promise<void> {
+  if (!isSupabaseConfigured() || ballots.length === 0) return;
+  const res = await fetch(`/api/villages/${villageId}/ballots`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      position,
+      ballots: ballots.map((b) => ({
+        id: b.id,
+        isValid: b.isValid,
+        voteChoice: b.voteChoice,
+        struckNumbers: b.struckNumbers,
+        invalidReason: b.invalidReason,
+        selectedCandidateIds: b.selectedCandidateIds,
+      })),
+    }),
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(json.error || "Không thể lưu phiếu bầu lên máy chủ.");
+  }
+}
+
+export async function deleteBallotApi(
+  villageId: string,
+  payload: {
+    position: PositionType;
+    mode: "one" | "last" | "reset";
+    ballotId?: string;
+  }
+): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const res = await fetch(`/api/villages/${villageId}/ballots`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(json.error || "Không thể xóa phiếu bầu trên máy chủ.");
+  }
+}
+
+export async function updateManualTallyApi(
+  villageId: string,
+  payload: {
+    position: PositionType;
+    tallyMode?: TallyMode;
+    receivedBallots?: number;
+    spoiledBallots?: number;
+    issuedBallots?: number;
+    syncIssuedWithVoters?: boolean;
+    quota?: number;
+  }
+): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const res = await fetch(`/api/villages/${villageId}/ballots`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(json.error || "Không thể cập nhật số liệu bàn giao.");
+  }
 }
 
 export async function saveElectionState(
