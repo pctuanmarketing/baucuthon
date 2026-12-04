@@ -139,8 +139,13 @@ export async function parseHouseholdsFromExcel(
       statusRaw.includes("co mat") ||
       statusRaw.includes("có mặt");
 
+    const generatedId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `hh-xls-${Date.now()}-${idx}`;
+
     result.push({
-      id: `hh-xls-${Date.now()}-${idx}`,
+      id: generatedId,
       stt,
       code: code || String(stt),
       headName: headName.toUpperCase(),

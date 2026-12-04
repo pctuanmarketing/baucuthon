@@ -70,6 +70,22 @@ export async function PATCH(
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
 
+  // Sync total_households & attending_households when sync_from_roster is enabled
+  const { data: allHh } = await admin
+    .from("households")
+    .select("checked_in")
+    .eq("village_id", village.id);
+  if (allHh) {
+    await admin
+      .from("election_configs")
+      .update({
+        total_households: allHh.length,
+        attending_households: allHh.filter((h) => h.checked_in).length,
+      })
+      .eq("village_id", village.id)
+      .eq("sync_from_roster", true);
+  }
+
   await writeAuditLog(admin, {
     villageId: village.id,
     userId: user.id,

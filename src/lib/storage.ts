@@ -480,7 +480,7 @@ export async function loadElectionState(
   return normalizeState({ id: targetId }, meta);
 }
 
-export async function saveElectionState(
+export async function saveLocalOnlyElectionState(
   state: ElectionState,
   villageId?: string
 ): Promise<void> {
@@ -511,6 +511,39 @@ export async function saveElectionState(
     ch.postMessage({ type: "STATE_UPDATED", villageId: targetId, payload });
     ch.close();
   }
+}
+
+export async function checkInHouseholdAtomic(
+  villageId: string,
+  householdId: string,
+  checkedIn: boolean
+): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const res = await fetch(`/api/villages/${villageId}/checkin`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ householdId, checkedIn }),
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(json.error || "Không thể đồng bộ điểm danh lên máy chủ.");
+  }
+}
+
+export async function saveElectionState(
+  state: ElectionState,
+  villageId?: string
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  const targetId = villageId || getActiveVillageId();
+  const key = stateStorageKey(targetId);
+  const payload: ElectionState = {
+    ...state,
+    id: key,
+    updatedAt: Date.now(),
+  };
+
+  await saveLocalOnlyElectionState(payload, targetId);
 
   if (isSupabaseConfigured()) {
     void fetch(`/api/villages/${targetId}/state`, {

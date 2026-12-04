@@ -40,6 +40,11 @@ interface HouseholdsPanelProps {
   state: ElectionState;
   currentUser: SystemUser;
   onChange: (next: ElectionState) => void;
+  onCheckInHousehold?: (
+    nextState: ElectionState,
+    householdId: string,
+    checkedIn: boolean
+  ) => Promise<void> | void;
   globalSearch?: string;
 }
 
@@ -47,6 +52,7 @@ export function HouseholdsPanel({
   state,
   currentUser,
   onChange,
+  onCheckInHousehold,
   globalSearch = "",
 }: HouseholdsPanelProps) {
   const [checkInInput, setCheckInInput] = useState("");
@@ -108,10 +114,13 @@ export function HouseholdsPanel({
     );
   }, [households]);
 
-  const applyHouseholds = (nextList: HouseholdVoter[], forceSync?: boolean) => {
+  const buildStateWithHouseholds = (
+    nextList: HouseholdVoter[],
+    forceSync?: boolean
+  ): ElectionState => {
     const sync = forceSync ?? config.syncFromRoster;
     const nextChecked = nextList.filter((h) => h.checkedIn).length;
-    onChange({
+    return {
       ...state,
       households: nextList,
       config: sync
@@ -122,10 +131,14 @@ export function HouseholdsPanel({
             attendingHouseholds: nextChecked,
           }
         : config,
-    });
+    };
   };
 
-  const handleCheckInSubmit = (e: React.FormEvent) => {
+  const applyHouseholds = (nextList: HouseholdVoter[], forceSync?: boolean) => {
+    onChange(buildStateWithHouseholds(nextList, forceSync));
+  };
+
+  const handleCheckInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCheckIn) return;
     const q = checkInInput.trim().toLowerCase();
@@ -150,7 +163,23 @@ export function HouseholdsPanel({
     const next = households.map((h, i) =>
       i === idx ? { ...h, checkedIn: true, checkedInAt: Date.now() } : h
     );
-    applyHouseholds(next);
+    const nextState = buildStateWithHouseholds(next);
+    if (onCheckInHousehold) {
+      try {
+        await onCheckInHousehold(nextState, target.id, true);
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Lỗi đồng bộ điểm danh lên máy chủ.",
+        });
+        return;
+      }
+    } else {
+      onChange(nextState);
+    }
     setFeedback({
       type: "success",
       text: `Đã điểm danh: Số thẻ ${target.code} - ${target.headName} (${target.group}).`,
@@ -158,25 +187,43 @@ export function HouseholdsPanel({
     setCheckInInput("");
   };
 
-  const toggleHousehold = (id: string) => {
+  const toggleHousehold = async (id: string) => {
     if (!canCheckIn) return;
+    const target = households.find((h) => h.id === id);
+    if (!target) return;
+    const nextChecked = !target.checkedIn;
     const next = households.map((h) =>
       h.id === id
         ? {
             ...h,
-            checkedIn: !h.checkedIn,
-            checkedInAt: !h.checkedIn ? Date.now() : undefined,
+            checkedIn: nextChecked,
+            checkedInAt: nextChecked ? Date.now() : undefined,
           }
         : h
     );
-    applyHouseholds(next);
+    const nextState = buildStateWithHouseholds(next);
+    if (onCheckInHousehold) {
+      try {
+        await onCheckInHousehold(nextState, id, nextChecked);
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Lỗi đồng bộ điểm danh lên máy chủ.",
+        });
+      }
+    } else {
+      onChange(nextState);
+    }
   };
 
   const toggleEligibility = (
     id: string,
     field: "eligibleTruongThon" | "eligibleBttnd"
   ) => {
-    if (!canCheckIn) return;
+    if (!allowManage) return;
     const next = households.map((h) =>
       h.id === id
         ? { ...h, [field]: h[field] === false ? true : false }
@@ -186,7 +233,7 @@ export function HouseholdsPanel({
   };
 
   const deleteHousehold = (id: string) => {
-    if (!canCheckIn) return;
+    if (!allowManage) return;
     const next = households.filter((h) => h.id !== id);
     applyHouseholds(next);
   };
@@ -247,8 +294,12 @@ export function HouseholdsPanel({
       );
       applyHouseholds(next);
     } else {
+      const newId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `hh-${Date.now()}`;
       const item: HouseholdVoter = {
-        id: `hh-${Date.now()}`,
+        id: newId,
         ...formDraft,
         headName: formDraft.headName.trim().toUpperCase(),
         checkedIn: false,

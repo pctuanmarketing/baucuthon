@@ -33,10 +33,12 @@ import {
 } from "@/lib/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
+  checkInHouseholdAtomic,
   loadElectionState,
   loadVillageBySlug,
   loadVillagesRegistry,
   saveElectionState,
+  saveLocalOnlyElectionState,
   setActiveVillageId,
   subscribeElectionState,
 } from "@/lib/storage";
@@ -197,6 +199,16 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const handleUpdateState = (next: ElectionState) => {
     setState(next);
     void saveElectionState(next, village.id);
+  };
+
+  const handleCheckInHousehold = async (
+    nextState: ElectionState,
+    householdId: string,
+    checkedIn: boolean
+  ) => {
+    setState(nextState);
+    await saveLocalOnlyElectionState(nextState, village.id);
+    await checkInHouseholdAtomic(village.id, householdId, checkedIn);
   };
 
   const handleReset = () => {
@@ -789,6 +801,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                 state={state}
                 currentUser={currentUser}
                 onChange={handleUpdateState}
+                onCheckInHousehold={handleCheckInHousehold}
                 globalSearch={globalSearch}
               />
             )}

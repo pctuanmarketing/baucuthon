@@ -11,6 +11,14 @@ export function subscribeVillageRealtime(
     return () => {};
   }
 
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const triggerDebounced = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      onRemoteChange();
+    }, 400);
+  };
+
   const channel = supabase
     .channel(`village-${villageId}`)
     .on(
@@ -21,7 +29,7 @@ export function subscribeVillageRealtime(
         table: "election_configs",
         filter: `village_id=eq.${villageId}`,
       },
-      onRemoteChange
+      triggerDebounced
     )
     .on(
       "postgres_changes",
@@ -31,7 +39,7 @@ export function subscribeVillageRealtime(
         table: "households",
         filter: `village_id=eq.${villageId}`,
       },
-      onRemoteChange
+      triggerDebounced
     )
     .on(
       "postgres_changes",
@@ -41,7 +49,7 @@ export function subscribeVillageRealtime(
         table: "ballots",
         filter: `village_id=eq.${villageId}`,
       },
-      onRemoteChange
+      triggerDebounced
     )
     .on(
       "postgres_changes",
@@ -51,11 +59,12 @@ export function subscribeVillageRealtime(
         table: "manual_tallies",
         filter: `village_id=eq.${villageId}`,
       },
-      onRemoteChange
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
     void supabase.removeChannel(channel);
   };
 }

@@ -34,8 +34,13 @@ export function generateSampleHouseholds(count = 20): HouseholdVoter[] {
     const group = `Tổ ${(idx % 4) + 1}`;
     const tail = String(100 + ((idx * 37) % 899)).padStart(3, "0");
 
+    const generatedId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `hh-${stt}`;
+
     return {
-      id: `hh-${stt}`,
+      id: generatedId,
       stt,
       code: String(stt),
       headName: `${h} ${d} ${t}`.toUpperCase(),
