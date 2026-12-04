@@ -45,7 +45,10 @@ import { HouseholdProgressCard } from "@/components/HouseholdProgressCard";
 interface HouseholdsPanelProps {
   state: ElectionState;
   currentUser: SystemUser;
-  onChange: (next: ElectionState) => void;
+  onChange: (
+    next: ElectionState,
+    options?: { syncBallots?: boolean; allowEmptyHouseholds?: boolean }
+  ) => void;
   onCheckInHousehold?: (householdId: string, checkedIn: boolean) => void;
   syncPendingCount?: number;
   syncErrorMsg?: string | null;
@@ -121,6 +124,7 @@ export function HouseholdsPanel({
 
   // Modal state for Add / Edit household
   const [modalOpen, setModalOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formDraft, setFormDraft] = useState<Omit<HouseholdVoter, "id" | "checkedIn" | "checkedInAt">>({
     stt: 1,
@@ -188,8 +192,12 @@ export function HouseholdsPanel({
     };
   };
 
-  const applyHouseholds = (nextList: HouseholdVoter[], forceSync?: boolean) => {
-    onChange(buildStateWithHouseholds(nextList, forceSync));
+  const applyHouseholds = (
+    nextList: HouseholdVoter[],
+    forceSync?: boolean,
+    options?: { allowEmptyHouseholds?: boolean }
+  ) => {
+    onChange(buildStateWithHouseholds(nextList, forceSync), options);
   };
 
   const performCheckInForHousehold = (target: HouseholdVoter) => {
@@ -486,8 +494,9 @@ export function HouseholdsPanel({
               <>
                 <button
                   type="button"
-                  onClick={() => applyHouseholds([], false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  disabled={households.length === 0}
+                  onClick={() => setConfirmClearOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Xóa sạch danh sách
@@ -1272,6 +1281,67 @@ export function HouseholdsPanel({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Confirm Clear All Households Modal */}
+      {confirmClearOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold uppercase text-slate-900">
+                  Xác nhận xóa sạch danh sách hộ?
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                  Thao tác này sẽ xóa toàn bộ{" "}
+                  <strong className="text-rose-700">
+                    {households.length} hộ gia đình
+                  </strong>
+                  {checkedInCount > 0 ? (
+                    <>
+                      {" "}
+                      (trong đó có{" "}
+                      <strong className="text-rose-700">
+                        {checkedInCount} hộ đã điểm danh bỏ phiếu
+                      </strong>
+                      )
+                    </>
+                  ) : null}{" "}
+                  khỏi hệ thống và không thể hoàn tác.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  applyHouseholds([], true, { allowEmptyHouseholds: true });
+                  setConfirmClearOpen(false);
+                  setFeedback({
+                    type: "warning",
+                    title: "Đã xóa sạch danh sách hộ",
+                    text: "Toàn bộ danh sách đại diện hộ gia đình đã được xóa khỏi hệ thống.",
+                    stamp: Date.now(),
+                  });
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                Xác nhận xóa sạch
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

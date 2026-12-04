@@ -323,7 +323,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
 
   const handleUpdateState = (
     next: ElectionState,
-    options?: { syncBallots?: boolean }
+    options?: { syncBallots?: boolean; allowEmptyHouseholds?: boolean }
   ) => {
     stateRef.current = next;
     setState(next);
@@ -525,6 +525,10 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
 
     let onlyRemovedFromPending = false;
     if (mode === "reset") {
+      if (ballotFlushTimerRef.current) {
+        clearTimeout(ballotFlushTimerRef.current);
+        ballotFlushTimerRef.current = null;
+      }
       pendingBallotsRef.current[position] = [];
     } else if (targetDeletedId) {
       const pendingIdx = pendingBallotsRef.current[position].findIndex(
@@ -587,6 +591,13 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
         try {
           if (mode !== "reset") {
             await flushPendingBallots(village.id);
+          } else {
+            // If a batch flush is currently in flight, wait briefly for it before resetting server
+            let waitCount = 0;
+            while (isFlushingBallotsRef.current && waitCount < 20) {
+              await new Promise((r) => setTimeout(r, 100));
+              waitCount++;
+            }
           }
           await deleteBallotApi(village.id, {
             position,
@@ -707,7 +718,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           location: `Nhà văn hóa ${village.name}`,
         },
       },
-      { syncBallots: true }
+      { syncBallots: true, allowEmptyHouseholds: true }
     );
   };
 
