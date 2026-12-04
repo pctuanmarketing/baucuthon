@@ -5,6 +5,7 @@ import {
   createDefaultElectionState,
   evaluateElectionSchedule,
   parseStrikeExpression,
+  resolveCheckInQuery,
   validatePersonnelConflict,
   validateTallyNumbers,
 } from "./election-rules";
@@ -356,5 +357,92 @@ describe("parseStrikeExpression", () => {
     expect(res.isValid).toBe(true);
     expect(res.struckNumbers).toEqual([1, 10]);
     expect(res.electedCandidates).toHaveLength(8);
+  });
+});
+
+describe("resolveCheckInQuery", () => {
+  const households = [
+    {
+      id: "h1",
+      stt: 1,
+      code: "AT-001",
+      headName: "Nguyễn Văn Hùng",
+      birthDate: "1975",
+      gender: "Nam" as const,
+      cccd: "048075000001",
+      ethnicity: "Kinh",
+      group: "Tổ 1",
+      residence: "Tổ 1",
+      eligibleTruongThon: true,
+      eligibleBttnd: true,
+      checkedIn: false,
+    },
+    {
+      id: "h2",
+      stt: 2,
+      code: "AT-002",
+      headName: "Trần Thị Lan",
+      birthDate: "1980",
+      gender: "Nữ" as const,
+      cccd: "048080000002",
+      ethnicity: "Kinh",
+      group: "Tổ 2",
+      residence: "Tổ 2",
+      eligibleTruongThon: true,
+      eligibleBttnd: true,
+      checkedIn: true,
+      checkedInAt: 1700000000000,
+    },
+    {
+      id: "h3",
+      stt: 3,
+      code: "AT-003",
+      headName: "Phạm Văn Hùng",
+      birthDate: "1985",
+      gender: "Nam" as const,
+      cccd: "048085000003",
+      ethnicity: "Kinh",
+      group: "Tổ 3",
+      residence: "Tổ 3",
+      eligibleTruongThon: true,
+      eligibleBttnd: true,
+      checkedIn: false,
+    },
+  ];
+
+  it("matches unchecked household by STT, code, or CCCD", () => {
+    expect(resolveCheckInQuery("1", households).status).toBe("matched");
+    expect(resolveCheckInQuery("at-001", households).status).toBe("matched");
+    expect(resolveCheckInQuery("048075000001", households).status).toBe("matched");
+  });
+
+  it("warns duplicate when household already checked in", () => {
+    const res = resolveCheckInQuery("2", households);
+    expect(res.status).toBe("duplicate");
+    if (res.status === "duplicate") {
+      expect(res.household.id).toBe("h2");
+    }
+  });
+
+  it("reports out_of_range when numeric input is outside STT list", () => {
+    const res = resolveCheckInQuery("999", households);
+    expect(res.status).toBe("out_of_range");
+    if (res.status === "out_of_range") {
+      expect(res.minStt).toBe(1);
+      expect(res.maxStt).toBe(3);
+      expect(res.totalHouseholds).toBe(3);
+    }
+  });
+
+  it("reports ambiguous when multiple households match name", () => {
+    const res = resolveCheckInQuery("Hùng", households);
+    expect(res.status).toBe("ambiguous");
+    if (res.status === "ambiguous") {
+      expect(res.totalMatches).toBe(2);
+    }
+  });
+
+  it("reports not_found for unknown text", () => {
+    expect(resolveCheckInQuery("XYZ-999", households).status).toBe("not_found");
   });
 });

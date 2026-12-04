@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
@@ -15,13 +16,17 @@ import {
   Upload,
   UserCheck,
   Users,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
+  XCircle,
 } from "lucide-react";
 import { ElectionState, HouseholdVoter, SystemUser } from "@/types/election";
 import {
   evaluateElectionSchedule,
   generateSampleHouseholds,
+  resolveCheckInQuery,
 } from "@/lib/election-rules";
 import {
   canCheckInHouseholds,
@@ -64,10 +69,55 @@ export function HouseholdsPanel({
     "all" | "checked" | "unchecked"
   >("all");
   const [showFullCccd, setShowFullCccd] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
+    type: "success" | "warning" | "error";
+    title: string;
     text: string;
+    household?: HouseholdVoter;
+    candidates?: HouseholdVoter[];
+    stamp: number;
   } | null>(null);
+
+  const playCheckInSound = (kind: "success" | "warning" | "error") => {
+    if (!soundEnabled || typeof window === "undefined") return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const beep = (freq: number, startOffset: number, duration: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = kind === "success" ? "sine" : "triangle";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.08, ctx.currentTime + startOffset);
+        gain.gain.exponentialRampToValueAtTime(
+          0.001,
+          ctx.currentTime + startOffset + duration
+        );
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + startOffset);
+        osc.stop(ctx.currentTime + startOffset + duration);
+      };
+      if (kind === "success") {
+        beep(880, 0, 0.09);
+      } else if (kind === "warning") {
+        beep(520, 0, 0.1);
+        beep(390, 0.13, 0.14);
+      } else {
+        beep(220, 0, 0.22);
+      }
+      setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 500);
+    } catch {
+      // ignore audio restrictions
+    }
+  };
 
   // Modal state for Add / Edit household
   const [modalOpen, setModalOpen] = useState(false);
@@ -142,40 +192,7 @@ export function HouseholdsPanel({
     onChange(buildStateWithHouseholds(nextList, forceSync));
   };
 
-  const handleCheckInSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canCheckIn) return;
-    const rawInput = checkInInput;
-    const q = rawInput.trim().toLowerCase();
-    if (!q) return;
-
-    // Clear and refocus immediately so rapid barcode/keyboard input never concatenates
-    setCheckInInput("");
-    checkInInputRef.current?.focus();
-
-    // Priority 1: Exact match by STT, Card Code, or CCCD
-    let idx = households.findIndex(
-      (h) =>
-        String(h.stt) === q ||
-        h.code.toLowerCase() === q ||
-        (h.cccd && h.cccd.toLowerCase() === q)
-    );
-    // Priority 2: Partial match by headName
-    if (idx === -1) {
-      idx = households.findIndex((h) =>
-        h.headName.toLowerCase().includes(q)
-      );
-    }
-
-    if (idx === -1) {
-      setFeedback({
-        type: "error",
-        text: `Không tìm thấy đại diện hộ khớp "${rawInput}".`,
-      });
-      return;
-    }
-
-    const target = households[idx];
+  const performCheckInForHousehold = (target: HouseholdVoter) => {
     if (target.checkedIn) {
       const timeText = target.checkedInAt
         ? ` lúc ${new Date(target.checkedInAt).toLocaleTimeString("vi-VN", {
@@ -183,9 +200,13 @@ export function HouseholdsPanel({
             minute: "2-digit",
           })}`
         : "";
+      playCheckInSound("warning");
       setFeedback({
-        type: "success",
-        text: `Số thẻ ${target.code} - ${target.headName} (${target.group}) đã được điểm danh trước đó${timeText}.`,
+        type: "warning",
+        title: "Cảnh báo trùng — Hộ đã điểm danh trước đó",
+        text: `STT #${target.stt} • Số thẻ ${target.code} — ${target.headName} (${target.group}) đã xác nhận đi bầu${timeText}. Vui lòng kiểm tra lại, tránh phát phiếu 2 lần.`,
+        household: target,
+        stamp: Date.now(),
       });
       return;
     }
@@ -193,15 +214,91 @@ export function HouseholdsPanel({
     if (onCheckInHousehold) {
       onCheckInHousehold(target.id, true);
     } else {
-      const next = households.map((h, i) =>
-        i === idx ? { ...h, checkedIn: true, checkedInAt: Date.now() } : h
+      const next = households.map((h) =>
+        h.id === target.id
+          ? { ...h, checkedIn: true, checkedInAt: Date.now() }
+          : h
       );
       applyHouseholds(next);
     }
-    setFeedback({
-      type: "success",
-      text: `Đã điểm danh: Số thẻ ${target.code} - ${target.headName} (${target.group}).`,
-    });
+
+    const partialEligibility =
+      target.eligibleTruongThon === false || target.eligibleBttnd === false;
+    if (partialEligibility) {
+      const onlyMsg =
+        target.eligibleTruongThon === false && target.eligibleBttnd === false
+          ? "Lưu ý: Hộ không thuộc diện bầu cả 2 mục!"
+          : target.eligibleTruongThon === false
+          ? "Lưu ý phát phiếu: Chỉ bầu Ban TTND (không bầu Trưởng thôn)."
+          : "Lưu ý phát phiếu: Chỉ bầu Trưởng thôn (không bầu Ban TTND).";
+      playCheckInSound("warning");
+      setFeedback({
+        type: "warning",
+        title: "Đã điểm danh (Lưu ý phân loại phiếu)",
+        text: `STT #${target.stt} • Số thẻ ${target.code} — ${target.headName} (${target.group}). ${onlyMsg}`,
+        household: { ...target, checkedIn: true, checkedInAt: Date.now() },
+        stamp: Date.now(),
+      });
+    } else {
+      playCheckInSound("success");
+      setFeedback({
+        type: "success",
+        title: "Điểm danh thành công",
+        text: `STT #${target.stt} • Số thẻ ${target.code} — ${target.headName} (${target.group}) đã được ghi nhận đi bầu.`,
+        household: { ...target, checkedIn: true, checkedInAt: Date.now() },
+        stamp: Date.now(),
+      });
+    }
+  };
+
+  const handleCheckInSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCheckIn) return;
+    const rawInput = checkInInput;
+    if (!rawInput.trim()) return;
+
+    // Clear and refocus immediately so rapid barcode/keyboard input never concatenates
+    setCheckInInput("");
+    checkInInputRef.current?.focus();
+
+    const lookup = resolveCheckInQuery(rawInput, households);
+    if (lookup.status === "empty") return;
+
+    if (lookup.status === "out_of_range") {
+      playCheckInSound("error");
+      setFeedback({
+        type: "error",
+        title: "Cảnh báo: Số ngoài danh sách",
+        text: `Không có hộ nào mang STT/Mã "${lookup.query}". Danh sách hiện tại chỉ có ${lookup.totalHouseholds} hộ (STT từ ${lookup.minStt} đến ${lookup.maxStt}).`,
+        stamp: Date.now(),
+      });
+      return;
+    }
+
+    if (lookup.status === "not_found") {
+      playCheckInSound("error");
+      setFeedback({
+        type: "error",
+        title: "Không tìm thấy trong danh sách cử tri",
+        text: `Không có đại diện hộ nào khớp với "${lookup.query}". Vui lòng kiểm tra lại số thẻ, CCCD hoặc họ tên.`,
+        stamp: Date.now(),
+      });
+      return;
+    }
+
+    if (lookup.status === "ambiguous") {
+      playCheckInSound("warning");
+      setFeedback({
+        type: "warning",
+        title: `Có ${lookup.totalMatches} hộ trùng khớp — Vui lòng chọn đúng người`,
+        text: `Từ khóa "${rawInput.trim()}" khớp nhiều hộ gia đình. Bấm chọn đúng đại diện hộ bên dưới:`,
+        candidates: lookup.matches,
+        stamp: Date.now(),
+      });
+      return;
+    }
+
+    performCheckInForHousehold(lookup.household);
   };
 
   const toggleHousehold = (id: string) => {
@@ -321,19 +418,25 @@ export function HouseholdsPanel({
       if (imported.length === 0) {
         setFeedback({
           type: "error",
+          title: "File Excel chưa có dữ liệu hợp lệ",
           text: "Không đọc được dòng dữ liệu hợp lệ nào từ file Excel. Vui lòng kiểm tra cột 'Họ và tên'.",
+          stamp: Date.now(),
         });
         return;
       }
       applyHouseholds(imported, true);
       setFeedback({
         type: "success",
+        title: "Nhập danh sách hộ thành công",
         text: `Đã nhập thành công ${imported.length} đại diện hộ gia đình từ file "${file.name}" và tự động đồng bộ tổng số hộ.`,
+        stamp: Date.now(),
       });
     } catch {
       setFeedback({
         type: "error",
+        title: "Lỗi đọc file Excel/CSV",
         text: "Lỗi đọc file Excel/CSV. Hãy thử tải file mẫu (.xlsx) để đối chiếu định dạng.",
+        stamp: Date.now(),
       });
     }
   };
@@ -527,6 +630,26 @@ export function HouseholdsPanel({
             </span>
           )}
           <button
+            type="button"
+            onClick={() => setSoundEnabled((v) => !v)}
+            className={`rounded-lg border p-2 text-xs transition ${
+              soundEnabled
+                ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                : "border-slate-200 bg-slate-100 text-slate-400"
+            }`}
+            title={
+              soundEnabled
+                ? "Đang bật âm báo điểm danh (nhấn để tắt)"
+                : "Đang tắt âm báo (nhấn để bật)"
+            }
+          >
+            {soundEnabled ? (
+              <Volume2 className="h-4 w-4" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </button>
+          <button
             type="submit"
             className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-blue-800"
           >
@@ -542,13 +665,102 @@ export function HouseholdsPanel({
 
         {feedback && (
           <div
-            className={`mb-4 rounded-lg px-3.5 py-2 text-xs font-medium ${
+            key={feedback.stamp}
+            className={`mb-4 rounded-xl border-2 px-4 py-3 text-xs shadow-xs ${
               feedback.type === "success"
-                ? "bg-emerald-50 text-emerald-800"
-                : "bg-rose-50 text-rose-800"
+                ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                : feedback.type === "warning"
+                ? "border-amber-400 bg-amber-50 text-amber-950"
+                : "border-rose-400 bg-rose-50 text-rose-900"
             }`}
           >
-            {feedback.text}
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                {feedback.type === "success" ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                ) : feedback.type === "warning" ? (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                ) : (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                )}
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-wide">
+                    {feedback.title}
+                  </div>
+                  <div className="mt-0.5 font-medium leading-relaxed">
+                    {feedback.text}
+                  </div>
+
+                  {feedback.candidates && feedback.candidates.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {feedback.candidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => {
+                            performCheckInForHousehold(cand);
+                            checkInInputRef.current?.focus();
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                            cand.checkedIn
+                              ? "border-amber-300 bg-white text-amber-800 hover:bg-amber-100"
+                              : "border-blue-300 bg-white text-blue-800 hover:bg-blue-50"
+                          }`}
+                        >
+                          <span>
+                            #{cand.stt} • {cand.headName} ({cand.group})
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px]">
+                            {cand.checkedIn ? "Đã bầu" : "Chưa bầu"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {feedback.type === "warning" &&
+                  feedback.household?.checkedIn &&
+                  canCheckIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = feedback.household!.id;
+                        if (onCheckInHousehold) {
+                          onCheckInHousehold(targetId, false);
+                        } else {
+                          const next = households.map((h) =>
+                            h.id === targetId
+                              ? { ...h, checkedIn: false, checkedInAt: undefined }
+                              : h
+                          );
+                          applyHouseholds(next);
+                        }
+                        setFeedback({
+                          type: "success",
+                          title: "Đã hủy điểm danh",
+                          text: `Đã hoàn tác trạng thái của STT #${feedback.household!.stt} — ${feedback.household!.headName}.`,
+                          stamp: Date.now(),
+                        });
+                        checkInInputRef.current?.focus();
+                      }}
+                      className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      Bỏ điểm danh
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setFeedback(null)}
+                  className="rounded p-1 opacity-60 hover:bg-black/5 hover:opacity-100"
+                  aria-label="Đóng thông báo"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

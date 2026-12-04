@@ -766,3 +766,96 @@ export function parseStrikeExpression(
     reason,
   };
 }
+
+export type CheckInLookupResult =
+  | { status: "empty" }
+  | { status: "matched"; household: HouseholdVoter }
+  | { status: "duplicate"; household: HouseholdVoter }
+  | {
+      status: "ambiguous";
+      matches: HouseholdVoter[];
+      totalMatches: number;
+    }
+  | {
+      status: "out_of_range";
+      query: string;
+      minStt: number;
+      maxStt: number;
+      totalHouseholds: number;
+    }
+  | { status: "not_found"; query: string };
+
+/**
+ * Tra cứu hộ gia đình khi điểm danh theo STT, Mã thẻ, CCCD hoặc Họ tên.
+ * Phân biệt rõ: trùng số đã bỏ phiếu, trùng tên nhiều hộ, số STT ngoài danh sách, và không tìm thấy.
+ */
+export function resolveCheckInQuery(
+  rawInput: string,
+  households: HouseholdVoter[]
+): CheckInLookupResult {
+  const raw = rawInput.trim();
+  const q = raw.toLowerCase();
+  if (!q) return { status: "empty" };
+  if (households.length === 0) {
+    return { status: "not_found", query: raw };
+  }
+
+  const exactMatches = households.filter(
+    (h) =>
+      String(h.stt) === q ||
+      h.code.toLowerCase() === q ||
+      (h.cccd ? h.cccd.toLowerCase() === q : false)
+  );
+
+  if (exactMatches.length === 1) {
+    const target = exactMatches[0];
+    return target.checkedIn
+      ? { status: "duplicate", household: target }
+      : { status: "matched", household: target };
+  }
+
+  if (exactMatches.length > 1) {
+    return {
+      status: "ambiguous",
+      matches: exactMatches.slice(0, 8),
+      totalMatches: exactMatches.length,
+    };
+  }
+
+  if (/^-?\d+$/.test(q)) {
+    let minStt = households[0].stt;
+    let maxStt = households[0].stt;
+    for (const h of households) {
+      if (h.stt < minStt) minStt = h.stt;
+      if (h.stt > maxStt) maxStt = h.stt;
+    }
+    return {
+      status: "out_of_range",
+      query: raw,
+      minStt,
+      maxStt,
+      totalHouseholds: households.length,
+    };
+  }
+
+  const nameMatches = households.filter((h) =>
+    h.headName.toLowerCase().includes(q)
+  );
+
+  if (nameMatches.length === 1) {
+    const target = nameMatches[0];
+    return target.checkedIn
+      ? { status: "duplicate", household: target }
+      : { status: "matched", household: target };
+  }
+
+  if (nameMatches.length > 1) {
+    return {
+      status: "ambiguous",
+      matches: nameMatches.slice(0, 8),
+      totalMatches: nameMatches.length,
+    };
+  }
+
+  return { status: "not_found", query: raw };
+}
