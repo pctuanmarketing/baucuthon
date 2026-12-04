@@ -233,6 +233,7 @@ export async function PUT(
 
   const state = (await req.json()) as ElectionState & {
     syncBallots?: boolean;
+    allowEmptyHouseholds?: boolean;
   };
   const { config } = state;
 
@@ -302,7 +303,10 @@ export async function PUT(
 
   // Persist households list (ADMIN/MANAGER full sync; EDITOR only check-in updates)
   if (Array.isArray(state.households)) {
-    if (isAdminOrManager) {
+    if (
+      isAdminOrManager &&
+      (state.households.length > 0 || state.allowEmptyHouseholds === true)
+    ) {
       await admin.from("households").delete().eq("village_id", village.id);
       if (state.households.length > 0) {
         const hhRows = state.households.map((h) => ({

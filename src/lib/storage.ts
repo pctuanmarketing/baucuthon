@@ -437,6 +437,40 @@ function normalizeState(
   };
 }
 
+function readLocalStorageState(key: string): Partial<ElectionState> | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<ElectionState>;
+  } catch {
+    return null;
+  }
+}
+
+async function readLocalSnapshot(
+  key: string
+): Promise<Partial<ElectionState> | null> {
+  const lsRecord = readLocalStorageState(key);
+  let idbRecord: Partial<ElectionState> | null = null;
+
+  try {
+    const db = await getDB();
+    const record = await db.get(STORE_NAME, key);
+    if (record) {
+      idbRecord = record as Partial<ElectionState>;
+    }
+  } catch {
+    // IndexedDB unavailable; fall back to localStorage
+  }
+
+  if (idbRecord && lsRecord) {
+    const idbTime = idbRecord.updatedAt ?? 0;
+    const lsTime = lsRecord.updatedAt ?? 0;
+    return lsTime > idbTime ? lsRecord : idbRecord;
+  }
+  return idbRecord || lsRecord;
+}
+
 export async function loadElectionState(
   villageId?: string
 ): Promise<ElectionState> {
@@ -444,6 +478,8 @@ export async function loadElectionState(
   if (typeof window === "undefined") {
     return createDefaultElectionState();
   }
+
+  const key = stateStorageKey(targetId);
 
   if (isSupabaseConfigured()) {
     try {
@@ -456,30 +492,24 @@ export async function loadElectionState(
           state?: Partial<ElectionState> | null;
         };
         if (json.mode === "supabase" && json.state) {
-          return normalizeState(json.state);
+          const normalized = normalizeState(json.state);
+          // Cache locally only when authorized (roster loaded) or local has nothing yet
+          if (normalized.households.length > 0) {
+            void saveLocalOnlyElectionState(normalized, targetId, {
+              skipBroadcast: true,
+            });
+          }
+          return normalized;
         }
       }
     } catch {
-      // Fallback to local IndexedDB when offline
+      // Fallback to local snapshot when offline
     }
   }
 
-  const key = stateStorageKey(targetId);
-  try {
-    const db = await getDB();
-    const record = await db.get(STORE_NAME, key);
-    if (record) {
-      return normalizeState(record as Partial<ElectionState>);
-    }
-  } catch {
-    const raw = window.localStorage.getItem(key);
-    if (raw) {
-      try {
-        return normalizeState(JSON.parse(raw) as Partial<ElectionState>);
-      } catch {
-        // ignore parse error
-      }
-    }
+  const localRecord = await readLocalSnapshot(key);
+  if (localRecord) {
+    return normalizeState(localRecord);
   }
 
   const villages = await loadVillagesRegistry();
@@ -489,7 +519,8 @@ export async function loadElectionState(
 
 export async function saveLocalOnlyElectionState(
   state: ElectionState,
-  villageId?: string
+  villageId?: string,
+  options?: { skipBroadcast?: boolean }
 ): Promise<void> {
   if (typeof window === "undefined") return;
   const targetId = villageId || getActiveVillageId();
@@ -500,20 +531,21 @@ export async function saveLocalOnlyElectionState(
     updatedAt: Date.now(),
   };
 
-  try {
-    const db = await getDB();
-    await db.put(STORE_NAME, payload);
-  } catch {
-    // Fallback
-  }
-
+  // Write synchronously to localStorage FIRST so an immediate F5/reload never loses data
   try {
     window.localStorage.setItem(key, JSON.stringify(payload));
   } catch {
     // ignore quota error
   }
 
-  if ("BroadcastChannel" in window) {
+  try {
+    const db = await getDB();
+    await db.put(STORE_NAME, payload);
+  } catch {
+    // Fallback already persisted in localStorage
+  }
+
+  if (!options?.skipBroadcast && "BroadcastChannel" in window) {
     const ch = new BroadcastChannel(CHANNEL_NAME);
     ch.postMessage({ type: "STATE_UPDATED", villageId: targetId, payload });
     ch.close();
@@ -522,13 +554,15 @@ export async function saveLocalOnlyElectionState(
 
 export async function checkInHouseholdsBatch(
   villageId: string,
-  items: Array<{ householdId: string; checkedIn: boolean }>
+  items: Array<{ householdId: string; checkedIn: boolean }>,
+  options?: { keepalive?: boolean }
 ): Promise<void> {
   if (!isSupabaseConfigured() || items.length === 0) return;
   const res = await fetch(`/api/villages/${villageId}/checkin`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ items }),
+    ...(options?.keepalive ? { keepalive: true } : {}),
   });
   if (!res.ok) {
     const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -547,7 +581,8 @@ export async function checkInHouseholdAtomic(
 export async function addBallotsBatchApi(
   villageId: string,
   position: PositionType,
-  ballots: BallotRecord[]
+  ballots: BallotRecord[],
+  options?: { keepalive?: boolean }
 ): Promise<void> {
   if (!isSupabaseConfigured() || ballots.length === 0) return;
   const res = await fetch(`/api/villages/${villageId}/ballots`, {
@@ -564,6 +599,7 @@ export async function addBallotsBatchApi(
         selectedCandidateIds: b.selectedCandidateIds,
       })),
     }),
+    ...(options?.keepalive ? { keepalive: true } : {}),
   });
   if (!res.ok) {
     const json = (await res.json().catch(() => ({}))) as { error?: string };

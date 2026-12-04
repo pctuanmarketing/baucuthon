@@ -254,6 +254,49 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const hasUnsynced = () =>
+      pendingCheckInsRef.current.size > 0 ||
+      pendingBallotsRef.current.truong_thon.length > 0 ||
+      pendingBallotsRef.current.bttnd.length > 0;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsynced()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    const handlePageHide = () => {
+      const targetVillageId = village?.id;
+      if (!targetVillageId || !isSupabaseConfigured()) return;
+      if (pendingCheckInsRef.current.size > 0) {
+        const batch = Array.from(pendingCheckInsRef.current.entries()).map(
+          ([householdId, checkedIn]) => ({ householdId, checkedIn })
+        );
+        void checkInHouseholdsBatch(targetVillageId, batch, {
+          keepalive: true,
+        }).catch(() => {});
+      }
+      for (const pos of ["truong_thon", "bttnd"] as const) {
+        if (pendingBallotsRef.current[pos].length > 0) {
+          void addBallotsBatchApi(
+            targetVillageId,
+            pos,
+            pendingBallotsRef.current[pos],
+            { keepalive: true }
+          ).catch(() => {});
+        }
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [village?.id]);
+
   if (notFound) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6F9] p-6 text-center text-[#0F2C59]">
@@ -282,6 +325,7 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
     next: ElectionState,
     options?: { syncBallots?: boolean }
   ) => {
+    stateRef.current = next;
     setState(next);
     void saveElectionState(next, village.id, options);
   };
@@ -435,9 +479,34 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
           [position]: [...existing, ...stamped],
         },
       };
+      stateRef.current = nextState;
       void saveLocalOnlyElectionState(nextState, village.id);
       return nextState;
     });
+
+    // Also persist synchronously via stateRef in case user reloads before React flushes updater
+    if (stateRef.current) {
+      const snap = stateRef.current;
+      const existing = snap.ballots[position];
+      const alreadyAdded = existing.some((b) => b.id === newBallots[0]?.id);
+      if (!alreadyAdded) {
+        const baseIndex = existing.length;
+        const stamped = newBallots.map((b, idx) => ({
+          ...b,
+          index: baseIndex + idx + 1,
+        }));
+        const nextSnap: ElectionState = {
+          ...snap,
+          tallyMode: { ...snap.tallyMode, [position]: "ballot" },
+          ballots: {
+            ...snap.ballots,
+            [position]: [...existing, ...stamped],
+          },
+        };
+        stateRef.current = nextSnap;
+        void saveLocalOnlyElectionState(nextSnap, village.id);
+      }
+    }
   };
 
   const handleDeleteBallot = (

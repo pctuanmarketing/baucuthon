@@ -239,22 +239,8 @@ export function LandingGate({
             );
             return;
           }
-          if (mode === "village") {
-            const existingUsers = state.config.systemUsers ?? [];
-            const hasUser = existingUsers.some((u) => u.id === json.user!.id);
-            onUpdateState({
-              ...state,
-              config: {
-                ...state.config,
-                activeUserId: json.user.id,
-                systemUsers: hasUser
-                  ? existingUsers.map((u) =>
-                      u.id === json.user!.id ? json.user! : u
-                    )
-                  : [...existingUsers, json.user],
-              },
-            });
-          }
+          // Note: Do NOT call onUpdateState(state) here in Supabase mode because pre-login state
+          // has redacted/empty households; onLoginSuccess will reload full state from server.
         }
         onLoginSuccess?.(json.user, json.user.villageSlug || undefined);
         return;
