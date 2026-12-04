@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
   Bell,
@@ -33,7 +33,7 @@ import {
 } from "@/lib/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
-  checkInHouseholdAtomic,
+  checkInHouseholdsBatch,
   loadElectionState,
   loadVillageBySlug,
   loadVillagesRegistry,
@@ -104,6 +104,11 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
   const [clock, setClock] = useState("");
   const [verifiedServerUser, setVerifiedServerUser] =
     useState<SystemUser | null>(null);
+  const [syncPendingCount, setSyncPendingCount] = useState(0);
+  const [syncErrorMsg, setSyncErrorMsg] = useState<string | null>(null);
+  const pendingCheckInsRef = useRef<Map<string, boolean>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isFlushingRef = useRef(false);
 
   useEffect(() => {
     let unsub: (() => void) | undefined;
@@ -148,7 +153,18 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       const initialState = await loadElectionState(found.id);
       setState(initialState);
       unsub = subscribeElectionState((next) => {
-        setState(next);
+        setState((prev) => {
+          // Preserve any local check-ins that haven't finished flushing to server yet
+          if (!prev || pendingCheckInsRef.current.size === 0) return next;
+          const mergedHouseholds = next.households.map((h) => {
+            if (pendingCheckInsRef.current.has(h.id)) {
+              const localChecked = pendingCheckInsRef.current.get(h.id)!;
+              return { ...h, checkedIn: localChecked };
+            }
+            return h;
+          });
+          return { ...next, households: mergedHouseholds };
+        });
       }, found.id);
     }
 
@@ -201,14 +217,83 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
     void saveElectionState(next, village.id);
   };
 
-  const handleCheckInHousehold = async (
-    nextState: ElectionState,
+  const flushPendingCheckIns = async (targetVillageId: string) => {
+    if (isFlushingRef.current || pendingCheckInsRef.current.size === 0) return;
+    isFlushingRef.current = true;
+    try {
+      while (pendingCheckInsRef.current.size > 0) {
+        const batch = Array.from(pendingCheckInsRef.current.entries()).map(
+          ([householdId, checkedIn]) => ({ householdId, checkedIn })
+        );
+        // Snapshot current batch keys before awaiting network
+        try {
+          await checkInHouseholdsBatch(targetVillageId, batch);
+          for (const item of batch) {
+            if (
+              pendingCheckInsRef.current.get(item.householdId) ===
+              item.checkedIn
+            ) {
+              pendingCheckInsRef.current.delete(item.householdId);
+            }
+          }
+          setSyncErrorMsg(null);
+        } catch (err) {
+          setSyncErrorMsg(
+            err instanceof Error
+              ? err.message
+              : "Lỗi đồng bộ điểm danh lên máy chủ."
+          );
+          break;
+        }
+      }
+    } finally {
+      isFlushingRef.current = false;
+      setSyncPendingCount(pendingCheckInsRef.current.size);
+    }
+  };
+
+  const handleCheckInHousehold = (
     householdId: string,
     checkedIn: boolean
   ) => {
-    setState(nextState);
-    await saveLocalOnlyElectionState(nextState, village.id);
-    await checkInHouseholdAtomic(village.id, householdId, checkedIn);
+    setSyncErrorMsg(null);
+    // 1. Instant functional React state update (0ms, safe for rapid scanning)
+    setState((prev) => {
+      if (!prev) return prev;
+      const nextHouseholds = prev.households.map((h) =>
+        h.id === householdId
+          ? {
+              ...h,
+              checkedIn,
+              checkedInAt: checkedIn ? Date.now() : undefined,
+            }
+          : h
+      );
+      const checkedCount = nextHouseholds.filter((h) => h.checkedIn).length;
+      const nextState: ElectionState = {
+        ...prev,
+        households: nextHouseholds,
+        config: prev.config.syncFromRoster
+          ? {
+              ...prev.config,
+              totalHouseholds: nextHouseholds.length,
+              attendingHouseholds: checkedCount,
+            }
+          : prev.config,
+      };
+      void saveLocalOnlyElectionState(nextState, village.id);
+      return nextState;
+    });
+
+    // 2. Enqueue for batched background sync to Supabase (non-blocking)
+    if (isSupabaseConfigured()) {
+      pendingCheckInsRef.current.set(householdId, checkedIn);
+      setSyncPendingCount(pendingCheckInsRef.current.size);
+      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = setTimeout(() => {
+        void flushPendingCheckIns(village.id);
+      }, 150);
+    }
   };
 
   const handleReset = () => {
@@ -802,6 +887,8 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
                 currentUser={currentUser}
                 onChange={handleUpdateState}
                 onCheckInHousehold={handleCheckInHousehold}
+                syncPendingCount={syncPendingCount}
+                syncErrorMsg={syncErrorMsg}
                 globalSearch={globalSearch}
               />
             )}

@@ -513,21 +513,28 @@ export async function saveLocalOnlyElectionState(
   }
 }
 
-export async function checkInHouseholdAtomic(
+export async function checkInHouseholdsBatch(
   villageId: string,
-  householdId: string,
-  checkedIn: boolean
+  items: Array<{ householdId: string; checkedIn: boolean }>
 ): Promise<void> {
-  if (!isSupabaseConfigured()) return;
+  if (!isSupabaseConfigured() || items.length === 0) return;
   const res = await fetch(`/api/villages/${villageId}/checkin`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ householdId, checkedIn }),
+    body: JSON.stringify({ items }),
   });
   if (!res.ok) {
     const json = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(json.error || "Không thể đồng bộ điểm danh lên máy chủ.");
   }
+}
+
+export async function checkInHouseholdAtomic(
+  villageId: string,
+  householdId: string,
+  checkedIn: boolean
+): Promise<void> {
+  await checkInHouseholdsBatch(villageId, [{ householdId, checkedIn }]);
 }
 
 export async function saveElectionState(

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -41,11 +41,9 @@ interface HouseholdsPanelProps {
   state: ElectionState;
   currentUser: SystemUser;
   onChange: (next: ElectionState) => void;
-  onCheckInHousehold?: (
-    nextState: ElectionState,
-    householdId: string,
-    checkedIn: boolean
-  ) => Promise<void> | void;
+  onCheckInHousehold?: (householdId: string, checkedIn: boolean) => void;
+  syncPendingCount?: number;
+  syncErrorMsg?: string | null;
   globalSearch?: string;
 }
 
@@ -54,8 +52,11 @@ export function HouseholdsPanel({
   currentUser,
   onChange,
   onCheckInHousehold,
+  syncPendingCount = 0,
+  syncErrorMsg = null,
   globalSearch = "",
 }: HouseholdsPanelProps) {
+  const checkInInputRef = useRef<HTMLInputElement>(null);
   const [checkInInput, setCheckInInput] = useState("");
   const [localFilter, setLocalFilter] = useState("");
   const [groupFilter, setGroupFilter] = useState("all");
@@ -141,84 +142,86 @@ export function HouseholdsPanel({
     onChange(buildStateWithHouseholds(nextList, forceSync));
   };
 
-  const handleCheckInSubmit = async (e: React.FormEvent) => {
+  const handleCheckInSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCheckIn) return;
-    const q = checkInInput.trim().toLowerCase();
+    const rawInput = checkInInput;
+    const q = rawInput.trim().toLowerCase();
     if (!q) return;
 
-    const idx = households.findIndex(
+    // Clear and refocus immediately so rapid barcode/keyboard input never concatenates
+    setCheckInInput("");
+    checkInInputRef.current?.focus();
+
+    // Priority 1: Exact match by STT, Card Code, or CCCD
+    let idx = households.findIndex(
       (h) =>
         String(h.stt) === q ||
         h.code.toLowerCase() === q ||
-        h.headName.toLowerCase().includes(q) ||
         (h.cccd && h.cccd.toLowerCase() === q)
     );
+    // Priority 2: Partial match by headName
+    if (idx === -1) {
+      idx = households.findIndex((h) =>
+        h.headName.toLowerCase().includes(q)
+      );
+    }
+
     if (idx === -1) {
       setFeedback({
         type: "error",
-        text: `Không tìm thấy đại diện hộ khớp "${checkInInput}".`,
+        text: `Không tìm thấy đại diện hộ khớp "${rawInput}".`,
       });
       return;
     }
 
     const target = households[idx];
-    const next = households.map((h, i) =>
-      i === idx ? { ...h, checkedIn: true, checkedInAt: Date.now() } : h
-    );
-    const nextState = buildStateWithHouseholds(next);
+    if (target.checkedIn) {
+      const timeText = target.checkedInAt
+        ? ` lúc ${new Date(target.checkedInAt).toLocaleTimeString("vi-VN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}`
+        : "";
+      setFeedback({
+        type: "success",
+        text: `Số thẻ ${target.code} - ${target.headName} (${target.group}) đã được điểm danh trước đó${timeText}.`,
+      });
+      return;
+    }
+
     if (onCheckInHousehold) {
-      try {
-        await onCheckInHousehold(nextState, target.id, true);
-      } catch (err) {
-        setFeedback({
-          type: "error",
-          text:
-            err instanceof Error
-              ? err.message
-              : "Lỗi đồng bộ điểm danh lên máy chủ.",
-        });
-        return;
-      }
+      onCheckInHousehold(target.id, true);
     } else {
-      onChange(nextState);
+      const next = households.map((h, i) =>
+        i === idx ? { ...h, checkedIn: true, checkedInAt: Date.now() } : h
+      );
+      applyHouseholds(next);
     }
     setFeedback({
       type: "success",
       text: `Đã điểm danh: Số thẻ ${target.code} - ${target.headName} (${target.group}).`,
     });
-    setCheckInInput("");
   };
 
-  const toggleHousehold = async (id: string) => {
+  const toggleHousehold = (id: string) => {
     if (!canCheckIn) return;
     const target = households.find((h) => h.id === id);
     if (!target) return;
     const nextChecked = !target.checkedIn;
-    const next = households.map((h) =>
-      h.id === id
-        ? {
-            ...h,
-            checkedIn: nextChecked,
-            checkedInAt: nextChecked ? Date.now() : undefined,
-          }
-        : h
-    );
-    const nextState = buildStateWithHouseholds(next);
     if (onCheckInHousehold) {
-      try {
-        await onCheckInHousehold(nextState, id, nextChecked);
-      } catch (err) {
-        setFeedback({
-          type: "error",
-          text:
-            err instanceof Error
-              ? err.message
-              : "Lỗi đồng bộ điểm danh lên máy chủ.",
-        });
-      }
+      onCheckInHousehold(id, nextChecked);
     } else {
-      onChange(nextState);
+      const next = households.map((h) =>
+        h.id === id
+          ? {
+              ...h,
+              checkedIn: nextChecked,
+              checkedInAt: nextChecked ? Date.now() : undefined,
+            }
+          : h
+      );
+      applyHouseholds(next);
     }
   };
 
@@ -511,12 +514,18 @@ export function HouseholdsPanel({
             <span>Điểm danh thẻ hộ bằng Mã/STT:</span>
           </div>
           <input
+            ref={checkInInputRef}
             type="text"
             value={checkInInput}
             onChange={(e) => setCheckInInput(e.target.value)}
             placeholder="Nhập/Quét Số thẻ, STT (VD: 1, 2, 3...), CCCD hoặc Tên..."
             className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
           />
+          {syncPendingCount > 0 && (
+            <span className="rounded-lg bg-amber-100 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
+              ⏳ Đang đồng bộ {syncPendingCount} hộ...
+            </span>
+          )}
           <button
             type="submit"
             className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold uppercase text-white hover:bg-blue-800"
@@ -524,6 +533,12 @@ export function HouseholdsPanel({
             Xác nhận bỏ phiếu
           </button>
         </form>
+
+        {syncErrorMsg && (
+          <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800">
+            ⚠ {syncErrorMsg}
+          </div>
+        )}
 
         {feedback && (
           <div
