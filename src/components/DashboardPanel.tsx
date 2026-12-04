@@ -583,95 +583,211 @@ export function DashboardPanel({
         </div>
       </div>
 
-      {/* Layer 4: Live Election Overview for 2 Positions */}
-      <div className="grid gap-5 md:grid-cols-2">
-        {[
-          {
-            key: "truong_thon",
-            title: "Bầu Trưởng thôn / Tổ trưởng TDP",
-            accent: "border-blue-200 bg-blue-50/30",
-            result: ttResult,
-          },
-          {
-            key: "bttnd",
-            title: "Bầu Thành viên Ban Thanh tra nhân dân",
-            accent: "border-purple-200 bg-purple-50/30",
-            result: bttndResult,
-          },
-        ].map(({ key, title, accent, result }) => {
-          const badge = OUTCOME_BADGE[result.status];
-          const leader = result.candidateResults[0];
-          return (
-            <div
-              key={key}
-              className={`rounded-2xl border p-5 shadow-sm ${accent} bg-white`}
+      {/* Layer 4: Live Real-Time Tally Results for 2 Positions */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+              LIVE
+            </span>
+            <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-900">
+              Kết quả kiểm phiếu theo thời gian thực
+            </h3>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => onNavigate("tally")}
+              className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
             >
-              <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase text-slate-900">
-                    <Award className="h-4 w-4 text-blue-600" />
-                    {title}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Mẫu số: <strong>{result.denominatorLabel}</strong> (
-                    {result.denominator} hộ) • Ngưỡng &gt;50%:{" "}
-                    <strong>≥ {result.requiredMinVotes} phiếu</strong>
-                  </p>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${badge.cls}`}
-                >
-                  {badge.label}
-                </span>
-              </div>
+              Mở bàn kiểm phiếu <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
 
-              <div className="mb-3 grid grid-cols-4 gap-2 text-center text-xs">
-                <div className="rounded-lg bg-slate-50 p-2">
-                  <div className="text-[10px] text-slate-500">Phát ra</div>
-                  <div className="font-extrabold text-slate-900">
-                    {result.issuedBallots}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-slate-50 p-2">
-                  <div className="text-[10px] text-slate-500">Thu vào</div>
-                  <div className="font-extrabold text-slate-900">
-                    {result.collectedBallots}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-emerald-50 p-2">
-                  <div className="text-[10px] text-emerald-700">Hợp lệ</div>
-                  <div className="font-extrabold text-emerald-800">
-                    {result.validBallots}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-rose-50 p-2">
-                  <div className="text-[10px] text-rose-700">Không HL</div>
-                  <div className="font-extrabold text-rose-800">
-                    {result.invalidBallots}
-                  </div>
-                </div>
-              </div>
+        <div className="grid gap-5 md:grid-cols-2">
+          {[
+            {
+              key: "truong_thon" as const,
+              title: "Bầu Trưởng thôn / Tổ trưởng TDP",
+              accent: "border-blue-200",
+              result: ttResult,
+              mode: state.tallyMode.truong_thon,
+            },
+            {
+              key: "bttnd" as const,
+              title: "Bầu Thành viên Ban Thanh tra nhân dân",
+              accent: "border-purple-200",
+              result: bttndResult,
+              mode: state.tallyMode.bttnd,
+            },
+          ].map(({ key, title, accent, result, mode }) => {
+            const badge = OUTCOME_BADGE[result.status];
+            const progressPct =
+              result.issuedBallots > 0
+                ? Math.min(
+                    100,
+                    Math.round(
+                      (result.collectedBallots / result.issuedBallots) * 100
+                    )
+                  )
+                : 0;
+            const thresholdPct =
+              result.denominator > 0
+                ? Math.min(
+                    100,
+                    Number(
+                      (
+                        (result.requiredMinVotes / result.denominator) *
+                        100
+                      ).toFixed(1)
+                    )
+                  )
+                : 50;
 
-              {leader ? (
-                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs">
-                  <span className="text-slate-600">
-                    Dẫn đầu:{" "}
-                    <strong className="uppercase text-slate-900">
-                      {leader.candidate.fullName}
-                    </strong>
-                  </span>
-                  <span className="font-extrabold text-blue-700">
-                    {leader.votes} phiếu ({leader.percentage}%)
-                  </span>
+            return (
+              <div
+                key={key}
+                className={`rounded-2xl border bg-white p-5 shadow-sm ${accent}`}
+              >
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase text-slate-900">
+                      <Award className="h-4 w-4 text-blue-600" />
+                      {title}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Mẫu số: <strong>{result.denominatorLabel}</strong> (
+                      {result.denominator} hộ) • Ngưỡng &gt;50%:{" "}
+                      <strong>≥ {result.requiredMinVotes} phiếu</strong> • Chỉ
+                      tiêu: <strong>{result.quota}</strong>
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${badge.cls}`}
+                    >
+                      {badge.label}
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      {mode === "manual"
+                        ? "Chế độ: Nhập tổng hợp"
+                        : "Chế độ: Nhập từng phiếu"}
+                    </span>
+                  </div>
                 </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-200 py-2 text-center text-xs text-slate-400">
-                  Chưa có ứng cử viên
+
+                {/* Live Tally Progress Bar */}
+                <div className="mb-3 rounded-xl bg-slate-50 px-3 py-2">
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                    <span>Tiến độ kiểm phiếu</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {result.collectedBallots}/{result.issuedBallots} phiếu (
+                      {progressPct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
                 </div>
-              )}
-            </div>
-          );
-        })}
+
+                <div className="mb-3 grid grid-cols-4 gap-2 text-center text-xs">
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <div className="text-[10px] text-slate-500">Phát ra</div>
+                    <div className="font-extrabold text-slate-900">
+                      {result.issuedBallots}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2">
+                    <div className="text-[10px] text-slate-500">Thu vào</div>
+                    <div className="font-extrabold text-slate-900">
+                      {result.collectedBallots}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 p-2">
+                    <div className="text-[10px] text-emerald-700">Hợp lệ</div>
+                    <div className="font-extrabold text-emerald-800">
+                      {result.validBallots}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-rose-50 p-2">
+                    <div className="text-[10px] text-rose-700">Không HL</div>
+                    <div className="font-extrabold text-rose-800">
+                      {result.invalidBallots}
+                    </div>
+                  </div>
+                </div>
+
+                {result.validationErrors.length > 0 && (
+                  <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-800">
+                    ⚠ {result.validationErrors[0]}
+                  </div>
+                )}
+
+                {/* Live Candidate Standings */}
+                {result.candidateResults.length > 0 ? (
+                  <div className="space-y-2">
+                    {result.candidateResults.map((item) => (
+                      <div
+                        key={item.candidate.id}
+                        className={`rounded-xl border px-3 py-2 text-xs transition ${
+                          item.isElected
+                            ? "border-emerald-200 bg-emerald-50/50"
+                            : "border-slate-200 bg-slate-50/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white font-mono text-[10px] font-extrabold text-slate-600 ring-1 ring-slate-200">
+                              {item.rank}
+                            </span>
+                            <span className="truncate font-bold text-slate-900">
+                              {item.candidate.fullName}
+                            </span>
+                            {item.isElected && (
+                              <span className="shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                Trúng cử
+                              </span>
+                            )}
+                          </div>
+                          <div className="shrink-0 text-right font-mono">
+                            <strong className="text-slate-900">
+                              {item.votes}
+                            </strong>{" "}
+                            <span className="text-[11px] font-bold text-blue-700">
+                              ({item.percentage}%)
+                            </span>
+                          </div>
+                        </div>
+                        <div className="relative mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              item.isElected ? "bg-emerald-500" : "bg-blue-600"
+                            }`}
+                            style={{ width: `${Math.min(100, item.percentage)}%` }}
+                          />
+                          <div
+                            className="absolute top-0 bottom-0 w-0.5 bg-rose-500/70"
+                            style={{ left: `${thresholdPct}%` }}
+                            title={`Ngưỡng trúng cử >50% (${result.requiredMinVotes} phiếu)`}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-3 text-center text-xs text-slate-400">
+                    Chưa có ứng cử viên
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Group Voter Follow-up Modal */}

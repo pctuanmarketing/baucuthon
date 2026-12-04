@@ -56,6 +56,10 @@ interface TallyPanelProps {
       receivedBallots?: number;
       spoiledBallots?: number;
       issuedBallots?: number;
+      collectedBallots?: number;
+      validBallots?: number;
+      invalidBallots?: number;
+      candidateVotes?: Record<string, number>;
       syncIssuedWithVoters?: boolean;
       quota?: number;
     }
@@ -64,7 +68,7 @@ interface TallyPanelProps {
   syncErrorMsg?: string | null;
 }
 
-type TallySubTab = "fast_strike" | "batch";
+type TallySubTab = "fast_strike" | "batch" | "manual";
 
 function generateBallotId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -327,6 +331,10 @@ export function TallyPanel({
     receivedBallots?: number;
     spoiledBallots?: number;
     issuedBallots?: number;
+    collectedBallots?: number;
+    validBallots?: number;
+    invalidBallots?: number;
+    candidateVotes?: Record<string, number>;
     syncIssuedWithVoters?: boolean;
     quota?: number;
   }) => {
@@ -370,6 +378,18 @@ export function TallyPanel({
             : {}),
           ...(typeof patch.issuedBallots === "number"
             ? { issuedBallots: patch.issuedBallots }
+            : {}),
+          ...(typeof patch.collectedBallots === "number"
+            ? { collectedBallots: patch.collectedBallots }
+            : {}),
+          ...(typeof patch.validBallots === "number"
+            ? { validBallots: patch.validBallots }
+            : {}),
+          ...(typeof patch.invalidBallots === "number"
+            ? { invalidBallots: patch.invalidBallots }
+            : {}),
+          ...(patch.candidateVotes
+            ? { candidateVotes: patch.candidateVotes }
             : {}),
         },
       },
@@ -786,7 +806,12 @@ export function TallyPanel({
 
               <button
                 type="button"
-                onClick={() => setSubTab("batch")}
+                onClick={() => {
+                  setSubTab("batch");
+                  if (tallyMode !== "ballot" && canTallyCurrent && !config.systemLocked) {
+                    updateManual({ tallyMode: "ballot" });
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
                   subTab === "batch"
                     ? "bg-amber-700 text-white shadow-sm"
@@ -795,6 +820,24 @@ export function TallyPanel({
               >
                 <Layers className="h-3.5 w-3.5" />
                 Nhập Theo Lô Hàng Loạt
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab("manual");
+                  if (tallyMode !== "manual" && canTallyCurrent && !config.systemLocked) {
+                    updateManual({ tallyMode: "manual" });
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                  subTab === "manual"
+                    ? "bg-indigo-700 text-white shadow-sm"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Nhập Tổng Hợp (Biên bản)
               </button>
 
               <button
@@ -1235,6 +1278,167 @@ export function TallyPanel({
                 </button>
               </div>
             )}
+
+            {/* SubTab 3: Manual Aggregate Entry */}
+            {subTab === "manual" && (
+              <div
+                className={`space-y-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 ${
+                  isLocked ? "pointer-events-none select-none opacity-45" : ""
+                }`}
+              >
+                <div className="rounded-xl border border-indigo-200 bg-white px-3.5 py-2.5 text-xs text-indigo-900">
+                  <strong>Chế độ nhập tổng hợp biên bản:</strong> Dùng khi Tổ
+                  kiểm phiếu đã kiểm đếm thủ công trên bảng giấy và muốn nhập
+                  thẳng tổng số phiếu thu vào, hợp lệ, không hợp lệ và số phiếu
+                  từng ứng cử viên.
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                      Tổng phiếu thu vào
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={manualTally.collectedBallots}
+                      onChange={(e) =>
+                        updateManual({
+                          tallyMode: "manual",
+                          collectedBallots: Math.max(
+                            0,
+                            Number(e.target.value) || 0
+                          ),
+                        })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-center font-mono text-base font-extrabold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-emerald-700">
+                      Số phiếu hợp lệ
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={manualTally.validBallots}
+                      onChange={(e) =>
+                        updateManual({
+                          tallyMode: "manual",
+                          validBallots: Math.max(
+                            0,
+                            Number(e.target.value) || 0
+                          ),
+                        })
+                      }
+                      className="w-full rounded-xl border border-emerald-300 bg-white px-3 py-2 text-center font-mono text-base font-extrabold text-emerald-800 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-rose-700">
+                      Số phiếu không hợp lệ
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={manualTally.invalidBallots}
+                      onChange={(e) =>
+                        updateManual({
+                          tallyMode: "manual",
+                          invalidBallots: Math.max(
+                            0,
+                            Number(e.target.value) || 0
+                          ),
+                        })
+                      }
+                      className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-center font-mono text-base font-extrabold text-rose-800 focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+                  <div className="text-[11px] font-extrabold uppercase text-slate-600">
+                    Số phiếu bầu cho từng ứng cử viên
+                  </div>
+                  {posCfg.candidates.map((cand, idx) => (
+                    <div
+                      key={cand.id}
+                      className="flex items-center justify-between gap-3 border-b border-slate-100 pb-2 last:border-0 last:pb-0"
+                    >
+                      <span className="text-xs font-bold text-slate-800">
+                        {idx + 1}. {cand.fullName}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={manualTally.candidateVotes[cand.id] ?? 0}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          updateManual({
+                            tallyMode: "manual",
+                            candidateVotes: {
+                              ...manualTally.candidateVotes,
+                              [cand.id]: v,
+                            },
+                          });
+                        }}
+                        className="w-28 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-center font-mono text-sm font-extrabold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Recent Ballots Strip for rapid verification */}
+            {subTab !== "manual" && ballots.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+                    Phiếu vừa nhập gần nhất
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={undoLastBallot}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-45"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    Hoàn tác phiếu #{ballots[ballots.length - 1]?.index}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[...ballots]
+                    .slice(-5)
+                    .reverse()
+                    .map((b) => (
+                      <span
+                        key={b.id}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                          b.isValid
+                            ? "border-emerald-200 bg-white text-emerald-800"
+                            : "border-rose-200 bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        <strong className="font-mono">#{b.index}</strong>
+                        <span>
+                          {!b.isValid
+                            ? b.invalidReason
+                              ? INVALID_REASON_LABELS[b.invalidReason]
+                              : "Không hợp lệ"
+                            : b.struckNumbers && b.struckNumbers.length > 0
+                            ? `Gạch ${b.struckNumbers.join("")}`
+                            : b.voteChoice === "dong_y"
+                            ? "Đồng ý"
+                            : b.voteChoice === "khong_dong_y"
+                            ? "Không đồng ý"
+                            : "Hợp lệ"}
+                        </span>
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1470,6 +1674,35 @@ export function TallyPanel({
                   : `⚠ Cảnh báo: Thu vào nhiều hơn phát ra ${
                       result.collectedBallots - issued
                     } phiếu!`}
+              </div>
+            )}
+
+            {/* Invalid Reason Breakdown (when in ballot mode) */}
+            {tallyMode === "ballot" && result.invalidBallots > 0 && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-[11px]">
+                <div className="mb-1.5 font-extrabold uppercase text-rose-800">
+                  Phân loại phiếu không hợp lệ ({result.invalidBallots})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(
+                    ballots
+                      .filter((b) => !b.isValid)
+                      .reduce<Record<string, number>>((acc, b) => {
+                        const key = b.invalidReason || "khac";
+                        acc[key] = (acc[key] ?? 0) + 1;
+                        return acc;
+                      }, {})
+                  ).map(([reasonKey, count]) => (
+                    <span
+                      key={reasonKey}
+                      className="rounded-md border border-rose-200 bg-white px-2 py-0.5 font-semibold text-rose-700"
+                    >
+                      {INVALID_REASON_LABELS[reasonKey as InvalidReason] ||
+                        "Khác"}
+                      : <strong>{count}</strong>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </div>

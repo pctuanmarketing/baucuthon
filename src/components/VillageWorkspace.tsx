@@ -613,6 +613,10 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
       receivedBallots?: number;
       spoiledBallots?: number;
       issuedBallots?: number;
+      collectedBallots?: number;
+      validBallots?: number;
+      invalidBallots?: number;
+      candidateVotes?: Record<string, number>;
       syncIssuedWithVoters?: boolean;
       quota?: number;
     }
@@ -656,9 +660,22 @@ export function VillageWorkspace({ villageSlug }: VillageWorkspaceProps) {
             ...(typeof patch.issuedBallots === "number"
               ? { issuedBallots: patch.issuedBallots }
               : {}),
+            ...(typeof patch.collectedBallots === "number"
+              ? { collectedBallots: patch.collectedBallots }
+              : {}),
+            ...(typeof patch.validBallots === "number"
+              ? { validBallots: patch.validBallots }
+              : {}),
+            ...(typeof patch.invalidBallots === "number"
+              ? { invalidBallots: patch.invalidBallots }
+              : {}),
+            ...(patch.candidateVotes
+              ? { candidateVotes: patch.candidateVotes }
+              : {}),
           },
         },
       };
+      stateRef.current = nextState;
       void saveLocalOnlyElectionState(nextState, village.id);
       return nextState;
     });

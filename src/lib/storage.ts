@@ -635,6 +635,10 @@ export async function updateManualTallyApi(
     receivedBallots?: number;
     spoiledBallots?: number;
     issuedBallots?: number;
+    collectedBallots?: number;
+    validBallots?: number;
+    invalidBallots?: number;
+    candidateVotes?: Record<string, number>;
     syncIssuedWithVoters?: boolean;
     quota?: number;
   }

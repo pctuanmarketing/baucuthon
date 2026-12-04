@@ -379,6 +379,10 @@ export async function PATCH(
     receivedBallots?: number;
     spoiledBallots?: number;
     issuedBallots?: number;
+    collectedBallots?: number;
+    validBallots?: number;
+    invalidBallots?: number;
+    candidateVotes?: Record<string, number>;
     syncIssuedWithVoters?: boolean;
     quota?: number;
   };
@@ -403,10 +407,11 @@ export async function PATCH(
       body.receivedBallots ?? existingMt?.received_ballots ?? 0,
     spoiled_ballots: body.spoiledBallots ?? existingMt?.spoiled_ballots ?? 0,
     issued_ballots: body.issuedBallots ?? existingMt?.issued_ballots ?? 0,
-    collected_ballots: existingMt?.collected_ballots ?? 0,
-    valid_ballots: existingMt?.valid_ballots ?? 0,
-    invalid_ballots: existingMt?.invalid_ballots ?? 0,
-    candidate_votes: existingMt?.candidate_votes ?? {},
+    collected_ballots:
+      body.collectedBallots ?? existingMt?.collected_ballots ?? 0,
+    valid_ballots: body.validBallots ?? existingMt?.valid_ballots ?? 0,
+    invalid_ballots: body.invalidBallots ?? existingMt?.invalid_ballots ?? 0,
+    candidate_votes: body.candidateVotes ?? existingMt?.candidate_votes ?? {},
   };
 
   const { error: mtError } = await admin
